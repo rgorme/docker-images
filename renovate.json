@@ -5,11 +5,11 @@
   ],
   "packageRules": [
     {
-      "description": "recipe-api: patch-bump VERSION in the same PR, so a new image tag is published",
-      "matchFileNames": ["recipe-api/**"],
+      "description": "Own code (recipe-api, tls-posture-exporter): patch-bump VERSION in the same PR, so a new image tag is published",
+      "matchFileNames": ["recipe-api/**", "tls-posture-exporter/**"],
       "bumpVersions": [
         {
-          "name": "recipe-api VERSION",
+          "name": "VERSION",
           "filePatterns": ["{{packageFileDir}}/VERSION"],
           "matchStrings": ["^(?<version>\\S+)"],
           "bumpType": "patch"
