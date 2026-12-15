@@ -1,4 +1,4 @@
-FROM librenms/librenms:26.11.0
+FROM librenms/librenms:26.12.0
 
 WORKDIR /opt/librenms
 
