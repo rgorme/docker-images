@@ -304,9 +304,10 @@ async def login(request: Request):
 
 
 def _finish(cookie, state, code):
-    subject = auth.finish(cookie, state, code)
+    claims = auth.finish(cookie, state, code)
     with pool.connection() as conn:
-        return auth.open_session(conn, subject)
+        auth.recognise(conn, claims)
+        return auth.open_session(conn, claims["sub"])
 
 
 async def login_return(request: Request):

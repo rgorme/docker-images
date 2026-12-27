@@ -551,9 +551,11 @@ function signIn(failed) {
 }
 
 function chooseMe(d) {
+  // Signing in again lets the app find the person by name once the household is there.
+  if (!d.people.length) return draw("hvem", top("Næsten klar", "Husstanden er ikke lagt ind endnu"), h("main", null,
+    h("a", { class: "btn wide", href: "/login" }, "Prøv igen")));
   draw("hvem", top("Hvem er du?", "Du vælger kun én gang"), h("main", null, d.people.map((p) =>
-    h("button", { class: "btn wide", disabled: !p.free, onclick: doing(async () => { if (confirm(`Er du ${p.name}? Det kan ikke laves om her i appen.`)) await start(await api("me/claim", { id: p.id })); }) }, p.name)),
-    !d.people.length && h("p", { class: "note" }, "Husstanden er ikke lagt ind endnu.")));
+    h("button", { class: "btn wide", disabled: !p.free, onclick: doing(async () => { if (confirm(`Er du ${p.name}? Det kan ikke laves om her i appen.`)) await start(await api("me/claim", { id: p.id })); }) }, p.name))));
 }
 
 const looks = (t) => JSON.stringify({ ...t, time: t.time.slice(0, 2) });

@@ -9,6 +9,7 @@ import hashlib
 import json
 import secrets
 import threading
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
@@ -64,8 +65,8 @@ def begin() -> tuple[str, str]:
     return f"{provider()['authorization_endpoint']}?{query}", json.dumps([state, nonce, verifier])
 
 
-def finish(cookie: str | None, state: str | None, code: str | None) -> str:
-    """Returns who signed in (the subject)."""
+def finish(cookie: str | None, state: str | None, code: str | None) -> dict:
+    """Returns the claims about who signed in."""
     try:
         expected, nonce, verifier = json.loads(cookie or "")
     except ValueError:
@@ -88,7 +89,27 @@ def finish(cookie: str | None, state: str | None, code: str | None) -> str:
         raise SignInFailed(f"the ID token is not valid: {type(e).__name__}") from None
     if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
         raise SignInFailed("the nonce does not match")
-    return claims["sub"]
+    return claims
+
+
+def recognise(conn, claims: dict) -> None:
+    """The first time someone signs in: finds which person they are from what the provider calls them.
+
+    The username is the person's key, or the full or first name is their name.
+    Without exactly one free match nothing happens, and the app asks instead.
+    """
+    def same(text) -> str:
+        return unicodedata.normalize("NFC", str(text or "")).strip().casefold()
+
+    if conn.execute("SELECT 1 FROM person WHERE subject = %s", (claims["sub"],)).fetchone():
+        return
+    username, name = same(claims.get("preferred_username")), same(claims.get("name"))
+    names = {name, *name.split()[:1]}
+    found = [p for p in conn.execute("SELECT id, key, name FROM person")
+             if p["key"] == username or same(p["name"]) in names]
+    if len(found) == 1:
+        conn.execute("UPDATE person SET subject = %s WHERE id = %s AND subject IS NULL",
+                     (claims["sub"], found[0]["id"]))
 
 
 # -- sessions ----------------------------------------------------------------
