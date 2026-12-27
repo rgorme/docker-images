@@ -2,7 +2,11 @@
 (PGHOST, PGUSER, PGPASSWORD, PGDATABASE, PGSSLMODE, PGSSLROOTCERT)."""
 
 import os
+from pathlib import Path
 from zoneinfo import ZoneInfo
+
+# Next to the package, both here and in the image.
+VERSION = (Path(__file__).parent.parent / "VERSION").read_text().strip()
 
 TZ = ZoneInfo(os.environ.get("TZ") or "Europe/Copenhagen")
 

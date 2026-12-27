@@ -541,6 +541,7 @@ async function drawSettings(d) {
         h("button", { class: "round", "aria-label": "Fjern " + x.name, onclick: doing(async () => drawSettings(await api(`screens/${x.id}/remove`, {}))) }, icon("close")))),
       h("div", { class: "row" }, h("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: 7, placeholder: "Seks tal", "aria-label": "Kode", oninput: (e) => { code.code = e.target.value; } }),
         h("button", { class: "btn quiet", onclick: doing(async () => { const r = await api("screens", code); toast("Skærmen er med nu."); await drawSettings(r); }) }, "Tilknyt"))),
+    h("button", { class: "btn quiet wide", onclick: signOut }, "Log ud"),
     h("button", { class: "link", onclick: doing(async () => { if (confirm("Log ud på alle dine enheder?")) { await api("me/sign-out", {}); signIn(); } }) }, "Log ud på alle mine enheder")));
 }
 
@@ -550,12 +551,16 @@ function signIn(failed) {
     h("main", null, failed && h("p", { class: "note" }, "Login lykkedes ikke. Prøv igen."), h("a", { class: "btn wide", href: "/login" }, "Log ind")));
 }
 
+const signOut = doing(async () => { await api("sign-out", {}); S.me = null; signIn(); });
+
 function chooseMe(d) {
   // Signing in again lets the app find the person by name once the household is there.
   if (!d.people.length) return draw("hvem", top("Næsten klar", "Husstanden er ikke lagt ind endnu"), h("main", null,
-    h("a", { class: "btn wide", href: "/login" }, "Prøv igen")));
+    h("a", { class: "btn wide", href: "/login" }, "Prøv igen"),
+    h("button", { class: "link", onclick: signOut }, "Log ud")));
   draw("hvem", top("Hvem er du?", "Du vælger kun én gang"), h("main", null, d.people.map((p) =>
-    h("button", { class: "btn wide", disabled: !p.free, onclick: doing(async () => { if (confirm(`Er du ${p.name}? Det kan ikke laves om her i appen.`)) await start(await api("me/claim", { id: p.id })); }) }, p.name))));
+    h("button", { class: "btn wide", disabled: !p.free, onclick: doing(async () => { if (confirm(`Er du ${p.name}? Det kan ikke laves om her i appen.`)) await start(await api("me/claim", { id: p.id })); }) }, p.name)),
+    h("button", { class: "link", onclick: signOut }, "Log ud")));
 }
 
 const looks = (t) => JSON.stringify({ ...t, time: t.time.slice(0, 2) });
@@ -582,6 +587,8 @@ const show = (onlyIfChanged) => load(here(), onlyIfChanged).catch((e) => {
 });
 
 async function start(d) {
+  // A session from before the app knew the person: signing in again finds them by name.
+  if (!d.me && d.people.length && arrived !== "ukendt") return location.replace("/login");
   if (!d.me) return chooseMe(d);
   Object.assign(S, { me: d.me, people: d.people, settings: d.settings });
   if (S.settings.view === "ingen") S.settings.view = "huset";
@@ -602,6 +609,6 @@ const catchUp = () => {
 document.addEventListener("visibilitychange", catchUp);
 setInterval(catchUp, 60000);
 
-const failed = new URLSearchParams(location.search).has("login");
-if (failed) history.replaceState(null, "", "/");
-api("me").then(start).catch((e) => (e.status === 401 ? signIn(failed) : (draw("fejl", top("Opgaver", e.message), h("main", null, h("button", { class: "btn", onclick: () => location.reload() }, "Prøv igen"))))));
+const arrived = new URLSearchParams(location.search).get("login");
+if (arrived) history.replaceState(null, "", "/");
+api("me").then(start).catch((e) => (e.status === 401 ? signIn(arrived === "fejl") : (draw("fejl", top("Opgaver", e.message), h("main", null, h("button", { class: "btn", onclick: () => location.reload() }, "Prøv igen"))))));

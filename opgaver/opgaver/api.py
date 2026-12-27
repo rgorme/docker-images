@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -18,6 +18,7 @@ from .house import House, check_settings, settings_of
 from .plan import Invalid
 
 STATIC = Path(__file__).parent / "static"
+INDEX = (STATIC / "index.html").read_text(encoding="utf-8").replace("{version}", config.VERSION)
 
 
 class Answer(JSONResponse):
@@ -303,28 +304,44 @@ async def login(request: Request):
     return response
 
 
-def _finish(cookie, state, code):
+def _finish(cookie, state, code) -> tuple[str, bool]:
     claims = auth.finish(cookie, state, code)
     with pool.connection() as conn:
-        auth.recognise(conn, claims)
-        return auth.open_session(conn, claims["sub"])
+        known = auth.recognise(conn, claims)
+        return auth.open_session(conn, claims["sub"]), known
 
 
 async def login_return(request: Request):
     q = request.query_params
     try:
-        token = await run_in_threadpool(_finish, request.cookies.get(auth.LOGIN), q.get("state"), q.get("code"))
+        token, known = await run_in_threadpool(_finish, request.cookies.get(auth.LOGIN), q.get("state"), q.get("code"))
     except Exception as e:
         print(f"sign-in failed: {e!r} {q.get('error', '')[:80]!r}", flush=True)
         return RedirectResponse("/?login=fejl", 303)
-    response = RedirectResponse("/", 303)
+    # The page signs in again when it does not know the person, unless that just happened.
+    response = RedirectResponse("/" if known else "/?login=ukendt", 303)
     auth.set_cookie(response, auth.SESSION, token, auth.SESSION_DAYS * 86400)
     response.delete_cookie(auth.LOGIN, path="/", secure=config.SECURE, httponly=True, samesite="lax")
     return response
 
 
+def _sign_out(token):
+    with pool.connection() as conn:
+        auth.close_session(conn, token)
+
+
+async def sign_out(request: Request):
+    """Signs out this browser only."""
+    if request.headers.get("x-opgaver") != "1":
+        return JSONResponse({"error": "Siden er forældet. Genindlæs den."}, 403)
+    await run_in_threadpool(_sign_out, request.cookies.get(auth.SESSION))
+    response = JSONResponse({})
+    response.delete_cookie(auth.SESSION, path="/", secure=config.SECURE, httponly=True, samesite="lax")
+    return response
+
+
 async def page(request: Request):
-    return FileResponse(STATIC / "index.html")
+    return HTMLResponse(INDEX)
 
 
 async def screen_page(request: Request):
@@ -399,6 +416,7 @@ app = Headers(Starlette(lifespan=lifespan, routes=[
     Route("/login", login), Route("/login/retur", login_return),
     *route("/api/me", get=me, who="login"),
     *route("/api/me/claim", post=claim, who="login"),
+    Route("/api/sign-out", sign_out, methods=["POST"]),
     *route("/api/me/sign-out", post=sign_out_everywhere, who="login"),
     *route("/api/today", get=today),
     *route("/api/today/low", post=low),
