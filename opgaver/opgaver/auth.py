@@ -92,8 +92,8 @@ def finish(cookie: str | None, state: str | None, code: str | None) -> dict:
     return claims
 
 
-def recognise(conn, claims: dict) -> None:
-    """The first time someone signs in: finds which person they are from what the provider calls them.
+def recognise(conn, claims: dict) -> bool:
+    """Whether the app knows who signed in. The first time, it finds which person they are from what the provider calls them.
 
     The username is the person's key, or the full or first name is their name.
     Without exactly one free match nothing happens, and the app asks instead.
@@ -102,14 +102,14 @@ def recognise(conn, claims: dict) -> None:
         return unicodedata.normalize("NFC", str(text or "")).strip().casefold()
 
     if conn.execute("SELECT 1 FROM person WHERE subject = %s", (claims["sub"],)).fetchone():
-        return
+        return True
     username, name = same(claims.get("preferred_username")), same(claims.get("name"))
     names = {name, *name.split()[:1]}
     found = [p for p in conn.execute("SELECT id, key, name FROM person")
              if p["key"] == username or same(p["name"]) in names]
-    if len(found) == 1:
-        conn.execute("UPDATE person SET subject = %s WHERE id = %s AND subject IS NULL",
-                     (claims["sub"], found[0]["id"]))
+    return len(found) == 1 and conn.execute(
+        "UPDATE person SET subject = %s WHERE id = %s AND subject IS NULL",
+        (claims["sub"], found[0]["id"])).rowcount == 1
 
 
 # -- sessions ----------------------------------------------------------------
@@ -119,6 +119,11 @@ def open_session(conn, subject: str) -> str:
     conn.execute("INSERT INTO session VALUES (%s, %s, %s)",
                  (hashed(token), subject, datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)))
     return token
+
+
+def close_session(conn, token: str | None) -> None:
+    if token:
+        conn.execute("DELETE FROM session WHERE token_hash = %s", (hashed(token),))
 
 
 def subject_of(conn, token: str | None) -> str | None:

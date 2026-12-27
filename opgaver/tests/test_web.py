@@ -56,7 +56,7 @@ def both(people):
     out = []
     for n in (1, 2):
         c = browser()
-        assert sign_in(c, f"sub-{n}").headers["location"] == "/"
+        assert sign_in(c, f"sub-{n}").headers["location"] == "/?login=ukendt"
         assert c.post("/api/me/claim", json={"id": n}).json()["me"] == n
         out.append(c)
     return out
@@ -107,7 +107,7 @@ def named(people, database):
 ])
 def test_the_name_from_the_sign_in_says_who_it_is(named, claims, person):
     c = browser()
-    assert sign_in(c, "sub-1", **claims).headers["location"] == "/"
+    assert sign_in(c, "sub-1", **claims).headers["location"] == ("/" if person else "/?login=ukendt")
     assert c.get("/api/me").json()["me"] == person
 
 
@@ -195,6 +195,23 @@ def test_headers(both, monkeypatch):
     assert "frame-ancestors https://ha.example" in c.get("/skaerm").headers["content-security-policy"]
     assert c.get("/healthz").headers["x-content-type-options"] == "nosniff"
     assert both[0].get("/api/me").headers["cache-control"] == "no-store"
+
+
+def test_the_page_shows_its_version():
+    page = browser().get("/")
+    assert f"Version {config.VERSION}<" in page.text and page.headers["content-type"].startswith("text/html")
+
+
+def test_signing_out_here_leaves_the_other_devices(both):
+    a, phone = both[0], browser()
+    sign_in(phone, "sub-1")
+    assert a.post("/api/sign-out", headers={"x-opgaver": ""}).status_code == 403
+    token = a.cookies[auth.SESSION]
+    assert a.post("/api/sign-out", json={}).status_code == 200
+    assert auth.SESSION not in a.cookies
+    a.cookies.set(auth.SESSION, token)
+    assert a.get("/api/me").status_code == 401
+    assert phone.get("/api/me").json()["me"] == 1
 
 
 def test_signing_out_everywhere(both):
