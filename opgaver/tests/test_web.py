@@ -1,0 +1,228 @@
+"""The whole way through the browser's door: sign-in, permissions, the screen."""
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from starlette.applications import Starlette
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+from opgaver import api, auth, claude, config
+
+ISSUER = "http://127.0.0.1:9000/"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def provider():
+    config.OIDC_ISSUER, config.OIDC_CLIENT_SECRET, config.URL = ISSUER, "test-secret", "http://testserver"
+    p = subprocess.Popen([sys.executable, Path(__file__).with_name("fake_oidc.py"), ISSUER])
+    for _ in range(100):
+        try:
+            httpx.get(ISSUER + "jwks")
+            break
+        except httpx.HTTPError:
+            time.sleep(0.05)
+    yield
+    p.kill()
+
+
+def browser():
+    # Without the context manager: the test database is already open.
+    return TestClient(api.app, headers={"x-opgaver": "1"}, follow_redirects=False)
+
+
+def sign_in(c, sub):
+    to = c.get("/login").headers["location"]
+    back = httpx.get(to + "&sub=" + sub).headers["location"]
+    return c.get(back)
+
+
+@pytest.fixture
+def people(database):
+    with database.connection() as c:
+        c.execute("TRUNCATE person, task, day_log, week_review, session, screen RESTART IDENTITY CASCADE")
+        for k in "ab":
+            c.execute("INSERT INTO person (key, name) VALUES (%s, %s)", (k, k.upper()))
+
+
+@pytest.fixture
+def both(people):
+    out = []
+    for n in (1, 2):
+        c = browser()
+        assert sign_in(c, f"sub-{n}").headers["location"] == "/"
+        assert c.post("/api/me/claim", json={"id": n}).json()["me"] == n
+        out.append(c)
+    return out
+
+
+def test_nothing_without_signing_in(people):
+    c = browser()
+    for path in ("/api/me", "/api/today", "/api/tasks", "/api/week", "/api/settings", "/api/screen"):
+        assert c.get(path).status_code == 401, path
+    assert c.post("/api/medicine", json={"marked": True}).status_code == 401
+    assert c.get("/healthz").text == "ok" and c.get("/readyz").text == "ok"
+
+
+def test_sign_in_is_refused_when_tampered_with(people):
+    c = browser()
+    to = c.get("/login").headers["location"]
+    back = httpx.get(to + "&sub=sub-1").headers["location"]
+    assert browser().get(back).headers["location"] == "/?login=fejl"           # another browser
+    assert c.get(back + "x").headers["location"] == "/?login=fejl"             # another state
+    q = parse_qs(urlparse(back).query)
+    assert c.get("/login/retur", params={"state": q["state"][0], "code": "x"}).headers["location"] == "/?login=fejl"
+    assert auth.SESSION not in c.cookies
+
+
+def test_a_person_can_only_be_claimed_once(both):
+    c = browser()
+    sign_in(c, "sub-3")
+    assert c.get("/api/me").json()["me"] is None
+    assert c.get("/api/today").status_code == 403
+    assert c.post("/api/me/claim", json={"id": 1}).status_code == 409
+
+
+def test_other_sites_cannot_post(both):
+    a = both[0]
+    assert a.post("/api/medicine", json={"marked": True}, headers={"x-opgaver": ""}).status_code == 403
+    assert a.post("/api/medicine", content="nonsense").status_code == 400
+    assert a.post("/api/medicine", json=[1]).status_code == 400
+    assert a.post("/api/medicine", content="x" * 70000).status_code == 413
+
+
+def test_each_owns_their_colour_and_settings(both):
+    a, b = both
+    new = {"title": "<b>t</b>", "category": "mad", "daypart": "aften", "rhythm": {"type": "need"}, "level": 1, "minutes": 5}
+    tid = a.post("/api/tasks", json=new).json()["id"]
+    b.post(f"/api/tasks/{tid}/effort", json={"level": 3, "minutes": 50})
+    t = a.get("/api/tasks").json()["tasks"][0]
+    assert t["effort"] == {"1": [1, 5], "2": [3, 50]} and t["title"] == "<b>t</b>"
+    a.post("/api/settings", json={"settings": {"digest": "06:15"}})
+    assert b.get("/api/settings").json()["settings"]["digest"] == "07:00"
+    assert a.post(f"/api/tasks/{tid}/effort", json={"level": 9, "minutes": 5}).status_code == 409
+    assert a.post("/api/tasks", json={"title": "x"}).status_code == 409
+    assert a.post("/api/occurrence/999/done", json={}).status_code == 409
+
+
+def test_every_page_answers(both):
+    a = both[0]
+    a.post("/api/tasks", json={"title": "t", "category": "mad", "daypart": "aften", "level": 1, "minutes": 5,
+                               "rhythm": {"type": "interval", "days": 7}})
+    for path in ("me", "today", "view", "tasks", "week", "settings"):
+        assert a.get("/api/" + path).status_code == 200, path
+    oid = a.get("/api/today").json()["mine"]["picks"][0]["id"]
+    for action, body in (("start", {}), ("offer", {}), ("take", {}), ("later", {"days": 1}), ("done", {}), ("reopen", {})):
+        assert a.post(f"/api/occurrence/{oid}/{action}", json=body).status_code == 200, action
+
+
+def test_pairing_a_screen(both):
+    a, screen = both[0], browser()
+    code = screen.post("/api/screen/pair").json()["code"]
+    assert screen.post("/api/screen/pair").json() == {"approved": False, "code": code}
+    assert screen.get("/api/screen").status_code == 401
+    assert a.post("/api/screens", json={"code": "000000" if code != "000000" else "1"}).status_code == 409
+    found = a.post("/api/screens", json={"code": code, "name": "Køleskab"}).json()["screens"]
+    assert screen.post("/api/screen/pair").json()["approved"]
+    assert [p["name"] for p in screen.get("/api/screen").json()["people"]] == ["A", "B"]
+    assert screen.get("/api/today").status_code == 401  # a screen is not a person
+    assert screen.post("/api/screen/medicine", json={"person": 1, "action": "mark"}).status_code == 409  # not on
+    a.post("/api/settings", json={"settings": {"medicine": {"on": True, "share": "missing"}}})
+    seen = screen.post("/api/screen/medicine", json={"person": 1, "action": "mark"}).json()
+    assert seen["shown"]["at"] and seen["people"][0]["medicine"] == {"state": "private"}
+    a.post(f"/api/screens/{found[0]['id']}/remove", json={})
+    assert screen.get("/api/screen").status_code == 401
+
+
+def test_headers(both, monkeypatch):
+    monkeypatch.setattr(config, "FRAME_ANCESTORS", "https://ha.example")
+    c = browser()
+    assert "frame-ancestors 'none'" in c.get("/").headers["content-security-policy"]
+    assert "frame-ancestors https://ha.example" in c.get("/skaerm").headers["content-security-policy"]
+    assert c.get("/healthz").headers["x-content-type-options"] == "nosniff"
+    assert both[0].get("/api/me").headers["cache-control"] == "no-store"
+
+
+def test_signing_out_everywhere(both):
+    a = both[0]
+    assert a.post("/api/me/sign-out", json={}).status_code == 200
+    assert a.get("/api/me").status_code == 401
+
+
+TOKEN = "t" * 32
+
+
+@pytest.fixture
+def mcp(both, monkeypatch):
+    """call(tool, arguments) as person b, on a server of its own."""
+    monkeypatch.setattr(config, "MCP_TOKENS", {"b": TOKEN})
+    door = claude.Door()
+    headers = {"authorization": "Bearer " + TOKEN, "accept": "application/json, text/event-stream"}
+    with TestClient(Starlette(routes=[Route("/mcp", door)], lifespan=lambda _: door.open()), headers=headers) as c:
+        def call(name, arguments=None, method="tools/call"):
+            r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method,
+                                     "params": {"name": name, "arguments": arguments or {}} if name else {}})
+            assert r.status_code == 200, r.text
+            result = r.json()["result"]
+            return json.loads(result["content"][0]["text"]) if name else result
+        call.client = c
+        yield call
+
+
+def test_claude_needs_a_token(both, monkeypatch):
+    monkeypatch.setattr(config, "MCP_TOKENS", {"b": TOKEN})
+    c = both[0]  # signed in, which does not count here
+    for header in ("", "Bearer", "Bearer ", "Bearer x", "Basic " + TOKEN, "Bearer " + TOKEN + "x"):
+        assert c.post("/mcp", json={}, headers={"authorization": header}).status_code == 401, header
+    assert c.get("/mcp", headers={"authorization": "Bearer " + TOKEN}).status_code == 405
+    monkeypatch.setattr(config, "MCP_TOKENS", {})
+    assert c.post("/mcp", json={}, headers={"authorization": "Bearer "}).status_code == 401
+
+
+def test_claude_can_only_read(mcp):
+    found = mcp(None, method="tools/list")["tools"]
+    assert {t["name"] for t in found} == {"today", "week", "tasks"}
+    assert all(t["annotations"]["readOnlyHint"] for t in found)
+
+
+def test_claude_sees_the_house_but_no_medicine(both, mcp):
+    a, b = both
+    for c in both:
+        c.post("/api/settings", json={"settings": {"medicine": {"on": True, "share": "always"}}})
+        c.post("/api/medicine", json={"marked": True})
+    b.post("/api/today/low", json={"low": True})
+    b.post("/api/settings", json={"away": [{"weekday": d, "weeks": "all", "daypart": "aften", "label": "kor"} for d in range(7)]})
+    first = a.post("/api/tasks", json={"title": "vaske", "category": "toej", "daypart": "altid", "tags": ["maskine"],
+                                       "rhythm": {"type": "interval", "days": 7}, "level": 1, "minutes": 5}).json()["id"]
+    a.post("/api/tasks", json={"title": "folde", "category": "toej", "daypart": "altid", "level": 3, "minutes": 20,
+                               "rhythm": {"type": "after", "task": first}})
+    a.post(f"/api/tasks/{first}/owner", json={"owner": 1})
+    oid = next(o["id"] for o in a.post(f"/api/tasks/{first}/today", json={}).json()["mine"]["picks"])
+    a.post(f"/api/occurrence/{oid}/done", json={})
+
+    day, week, tasks = mcp("today"), mcp("week"), mcp("tasks")
+    assert day["you"] == "B" and list(day["people"]) == ["B", "A"] and day["away"][0]["what"] == "kor"
+    done = day["people"]["A"]["focus"][0]
+    assert (done["title"], done["status"], done["done_by"]) == ("vaske", "done", "A")
+    assert week["done_this_week"]["A"] == {"count": 1, "points": 1} and len(week["looking_ahead"]["away"]) == 7
+    by_title = {t["title"]: t for t in tasks["tasks"]}
+    assert by_title["vaske"]["owner"] == "A" and by_title["vaske"]["effort"]["A"] == {"effort": "let", "minutes": 5}
+    assert by_title["folde"]["how_often"] == "efter: vaske"
+    assert [t["title"] for t in mcp("tasks", {"search": "MASKINE"})["tasks"]] == ["vaske"]
+    for answer in (day, week, tasks):
+        text = json.dumps(answer).lower()
+        assert "medic" not in text and '"low"' not in text and "marked" not in text
+
+
+def test_asking_claude_does_not_count_as_opening_the_app(mcp, database):
+    with database.connection() as c:
+        c.execute("UPDATE person SET last_seen = '2020-01-01'")
+    mcp("today")
+    with database.connection() as c:
+        assert c.execute("SELECT count(*) AS n FROM person WHERE last_seen > '2020-01-02'").fetchone()["n"] == 0
