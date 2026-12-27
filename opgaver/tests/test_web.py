@@ -167,6 +167,13 @@ def test_every_page_answers(both):
         assert a.post(f"/api/occurrence/{oid}/{action}", json=body).status_code == 200, action
 
 
+def test_changing_the_time_of_the_morning_medicine(both):
+    a = both[0]
+    assert a.post("/api/medicine", json={"at": "00:00"}).status_code == 409
+    a.post("/api/medicine", json={"marked": True})
+    assert a.post("/api/medicine", json={"at": "00:00"}).json()["medicine"]["at"] == "00.00"
+
+
 def test_only_the_owner_sees_a_private_name(both):
     a, b = both
     secret = a.post("/api/always", json={"label": "hemmeligt", "level": 2, "hours": None}).json()["always"][0]

@@ -529,3 +529,19 @@ def test_what_one_always_carries(world):
             h.save_always(world.a, {"label": "x", "level": 1, "hours": 1} | wrong)
     h.remove_always(world.a, mine[0]["id"])
     assert len(h.always(world.a)[world.a]) == 1
+
+
+def test_the_time_of_the_morning_medicine_can_be_changed(world):
+    h = world.at("2027-01-04 09:30")
+    with pytest.raises(Invalid):
+        h.medicine_time(world.a, "07:00")  # changing the time never marks it
+    assert h.medicine_at(world.a) is None
+    h.mark_medicine(world.a, True)
+    h.mark_medicine(world.b, True)
+    h.medicine_time(world.a, "07:10")
+    assert (h.medicine_at(world.a), h.medicine_at(world.b)) == ("07.10", "09.30")
+    for wrong in ("09:31", "x", None):
+        with pytest.raises(Invalid):
+            h.medicine_time(world.a, wrong)
+    h.mark_medicine(world.a, True)
+    assert h.medicine_at(world.a) == "07.10"

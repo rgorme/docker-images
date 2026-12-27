@@ -163,7 +163,10 @@ def reply(h: House, pid, body, path):
 
 
 def medicine(h: House, pid, body, path):
-    h.mark_medicine(pid, bool(body["marked"]))
+    if "at" in body:
+        h.medicine_time(pid, body["at"])
+    else:
+        h.mark_medicine(pid, bool(body["marked"]))
     return h.today_for(pid)
 
 
