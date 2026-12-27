@@ -5,8 +5,8 @@
   ],
   "packageRules": [
     {
-      "description": "Own code (recipe-api, tls-posture-exporter): patch-bump VERSION in the same PR, so a new image tag is published",
-      "matchFileNames": ["recipe-api/**", "tls-posture-exporter/**"],
+      "description": "Own code (portraet, recipe-api, tls-posture-exporter): patch-bump VERSION in the same PR, so a new image tag is published",
+      "matchFileNames": ["portraet/**", "recipe-api/**", "tls-posture-exporter/**"],
       "bumpVersions": [
         {
           "name": "VERSION",

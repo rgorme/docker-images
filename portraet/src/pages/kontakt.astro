@@ -1,0 +1,10 @@
+---
+import Contact from '../components/Contact.astro';
+import Page from '../layouts/Page.astro';
+import { site } from '../site';
+---
+
+<Page title="Kontakt">
+  <h1>Kontakt</h1>
+  <Contact label={site.email} subject="Henvendelse fra hjemmesiden" />
+</Page>

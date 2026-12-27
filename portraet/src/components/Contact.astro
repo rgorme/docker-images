@@ -1,0 +1,14 @@
+---
+// An e-mail link, or a line saying there is none yet.
+import { mailto } from '../lib/works';
+import { site } from '../site';
+
+interface Props {
+  label: string;
+  subject: string;
+}
+
+const { label, subject } = Astro.props;
+---
+
+{site.email ? <p><a href={mailto(subject)}>{label}</a></p> : <p class="muted">Kontaktoplysninger er på vej.</p>}

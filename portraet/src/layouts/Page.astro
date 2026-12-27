@@ -1,0 +1,134 @@
+---
+import '../styles/theme.css';
+import '../styles/base.css';
+import { getImage } from 'astro:assets';
+import { site } from '../site';
+
+interface Props {
+  title?: string;
+  description?: string;
+  /** Shown when the page is shared. */
+  image?: ImageMetadata;
+}
+
+const { title, description = site.description, image } = Astro.props;
+const fullTitle = title ? `${title} | ${site.name}` : `${site.name} | ${site.tagline}`;
+const path = Astro.url.pathname.replace(/(index)?\.html$/, '').replace(/(.)\/$/, '$1');
+const canonical = new URL(path, Astro.site);
+const shared = image && (await getImage({ src: image, width: Math.min(image.width, 1200), format: 'jpg' }));
+
+const links = [
+  { href: '/vaerker', label: 'Værker' },
+  { href: '/bestilling', label: 'Bestilling' },
+  { href: '/om', label: 'Om' },
+  { href: '/kontakt', label: 'Kontakt' },
+];
+const isCurrent = (href: string) => path === href || path.startsWith(`${href}/`);
+---
+
+<!doctype html>
+<html lang="da">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    {!site.launched && <meta name="robots" content="noindex" />}
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="da_DK" />
+    <meta property="og:title" content={title ?? site.name} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    {shared && <meta property="og:image" content={new URL(shared.src, Astro.site)} />}
+  </head>
+  <body>
+    <a class="skip" href="#indhold">Gå til indhold</a>
+    <header class="wrap">
+      <a class="name" href="/" aria-current={path === '/' ? 'page' : undefined}>{site.name}</a>
+      <nav aria-label="Hovedmenu">
+        <ul>
+          {links.map(({ href, label }) => (
+            <li><a href={href} aria-current={isCurrent(href) ? 'page' : undefined}>{label}</a></li>
+          ))}
+        </ul>
+      </nav>
+    </header>
+    <main id="indhold" class="wrap" tabindex="-1">
+      <slot />
+    </main>
+    <footer class="wrap">
+      <p class="muted">© {new Date().getFullYear()} {site.name}</p>
+    </footer>
+  </body>
+</html>
+
+<style>
+  body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100svh;
+  }
+
+  .skip {
+    position: absolute;
+    left: -100vw;
+    padding: var(--space-s) var(--space-m);
+    background: var(--color-background);
+  }
+
+  .skip:focus {
+    left: 0;
+  }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    column-gap: var(--space-m);
+    padding-block: var(--space-m);
+  }
+
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    /* One line on a small phone. */
+    column-gap: clamp(1rem, 5vw, var(--space-m));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* Room for a thumb. */
+  header a {
+    display: block;
+    padding-block: 0.625rem;
+    text-decoration: none;
+  }
+
+  header a:hover,
+  nav a[aria-current] {
+    text-decoration: underline;
+  }
+
+  .name {
+    font-family: var(--font-heading);
+    font-size: 1.25rem;
+  }
+
+  main {
+    flex: 1;
+    padding-block: var(--space-m) var(--space-l);
+  }
+
+  main:focus {
+    outline: none;
+  }
+
+  footer {
+    border-top: 1px solid var(--color-line);
+    padding-top: var(--space-m);
+  }
+</style>

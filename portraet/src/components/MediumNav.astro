@@ -1,0 +1,43 @@
+---
+import { media, mediaNames, type Medium } from '../lib/media';
+import { getWorks } from '../lib/works';
+
+interface Props {
+  current?: Medium;
+}
+
+const { current } = Astro.props;
+const used = new Set((await getWorks()).map((work) => work.data.medium));
+---
+
+<nav aria-label="Teknik">
+  <a href="/vaerker" aria-current={current ? undefined : 'page'}>Alle</a>
+  {
+    media
+      .filter((medium) => used.has(medium))
+      .map((medium) => (
+        <a href={`/teknik/${medium}`} aria-current={current === medium ? 'page' : undefined}>
+          {mediaNames[medium]}
+        </a>
+      ))
+  }
+</nav>
+
+<style>
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-m);
+    margin-bottom: var(--space-m);
+  }
+
+  a {
+    padding-block: 0.625rem;
+    text-decoration: none;
+  }
+
+  a:hover,
+  a[aria-current] {
+    text-decoration: underline;
+  }
+</style>

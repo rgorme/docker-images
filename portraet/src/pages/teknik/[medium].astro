@@ -1,0 +1,22 @@
+---
+import MediumNav from '../../components/MediumNav.astro';
+import WorkGrid from '../../components/WorkGrid.astro';
+import Page from '../../layouts/Page.astro';
+import { media, mediaNames } from '../../lib/media';
+import { getWorks } from '../../lib/works';
+
+export async function getStaticPaths() {
+  const works = await getWorks();
+  return media
+    .map((medium) => ({ params: { medium }, props: { medium, works: works.filter((work) => work.data.medium === medium) } }))
+    .filter(({ props }) => props.works.length > 0);
+}
+
+const { medium, works } = Astro.props;
+---
+
+<Page title={mediaNames[medium]} image={works[0].data.image}>
+  <h1>{mediaNames[medium]}</h1>
+  <MediumNav current={medium} />
+  <WorkGrid works={works} />
+</Page>
