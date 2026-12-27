@@ -1,0 +1,14 @@
+---
+import MediumNav from '../../components/MediumNav.astro';
+import WorkGrid from '../../components/WorkGrid.astro';
+import Page from '../../layouts/Page.astro';
+import { getWorks } from '../../lib/works';
+
+const works = await getWorks();
+---
+
+<Page title="Værker" image={works[0]?.data.image}>
+  <h1>Værker</h1>
+  <MediumNav />
+  <WorkGrid works={works} />
+</Page>

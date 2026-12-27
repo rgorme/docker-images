@@ -1,0 +1,14 @@
+---
+import WorkGrid from '../components/WorkGrid.astro';
+import Page from '../layouts/Page.astro';
+import { getWorks } from '../lib/works';
+import { site } from '../site';
+
+const featured = (await getWorks()).filter((work) => work.data.featured);
+---
+
+<Page image={featured[0]?.data.image}>
+  <h1>{site.tagline}</h1>
+  <WorkGrid works={featured} />
+  <p><a href="/vaerker">Se alle værker</a></p>
+</Page>

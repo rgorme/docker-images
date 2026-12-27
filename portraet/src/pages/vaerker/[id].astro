@@ -1,0 +1,68 @@
+---
+import { render } from 'astro:content';
+import { Picture } from 'astro:assets';
+import Contact from '../../components/Contact.astro';
+import Page from '../../layouts/Page.astro';
+import { mediaNames } from '../../lib/media';
+import { formatPrice, getWorks } from '../../lib/works';
+import { site } from '../../site';
+
+export async function getStaticPaths() {
+  return (await getWorks()).map((work) => ({ params: { id: work.id }, props: { work } }));
+}
+
+const { work } = Astro.props;
+const { title, medium, year, size, image, alt, status, price } = work.data;
+const { Content } = await render(work);
+const facts = [
+  mediaNames[medium],
+  size && `${size.width.toLocaleString('da-DK')} × ${size.height.toLocaleString('da-DK')} cm`,
+  year,
+].filter(Boolean);
+---
+
+<Page title={title} description={`${title}. ${facts.join(', ')}.`} image={image}>
+  <article>
+    {/* Without a width, Astro also publishes the picture in its full size. */}
+    <Picture
+      src={image}
+      alt={alt}
+      formats={['avif', 'webp']}
+      width={Math.min(image.width, 1600)}
+      widths={[480, 800, 1200, 1600]}
+      sizes="(min-width: 60rem) 44rem, calc(100vw - 3rem)"
+      loading="eager"
+      fetchpriority="high"
+    />
+    <div>
+      <h1>{title}</h1>
+      <p class="muted">{facts.join(', ')}</p>
+      <Content />
+      {status === 'sold' && <p>Solgt</p>}
+      {status === 'for-sale' && site.showPrices && price && <p>{formatPrice(price)}</p>}
+      {/* The shop's buy button goes here, for status "for-sale". */}
+      {status !== 'sold' && <Contact label="Spørg om værket" subject={`Om værket "${title}"`} />}
+      <p><a href="/vaerker">Alle værker</a></p>
+    </div>
+  </article>
+</Page>
+
+<style>
+  article {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-m) var(--space-l);
+  }
+
+  /* The whole picture fits on the screen. */
+  article :global(img) {
+    width: auto;
+    max-height: 85svh;
+  }
+
+  @media (min-width: 60rem) {
+    article {
+      grid-template-columns: minmax(0, 1fr) 20rem;
+    }
+  }
+</style>

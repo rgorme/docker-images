@@ -1,0 +1,70 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* iPhones otherwise enlarge text when turned sideways. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-background);
+  color: var(--color-text);
+  font: 1.0625rem/1.6 var(--font-body);
+  /* Long Danish words on a small screen. */
+  overflow-wrap: break-word;
+}
+
+h1,
+h2 {
+  margin: 0 0 var(--space-m);
+  font-family: var(--font-heading);
+  font-weight: 500;
+  line-height: 1.2;
+  text-wrap: balance;
+  hyphens: auto;
+}
+
+h1 {
+  font-size: clamp(1.75rem, 1.4rem + 1.6vw, 2.75rem);
+}
+
+h2 {
+  font-size: 1.375rem;
+}
+
+p {
+  max-width: var(--width-text);
+  margin: 0 0 var(--space-m);
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.wrap {
+  width: 100%;
+  max-width: var(--width-page);
+  margin-inline: auto;
+  padding-inline: var(--space-m);
+}
+
+.muted {
+  color: var(--color-muted);
+}

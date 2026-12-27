@@ -1,0 +1,18 @@
+/* The look. Neutral until a layout is chosen: swap the values here, and add
+   fonts to public/fonts (the Content-Security-Policy allows no other host). */
+:root {
+  --color-background: #fff;
+  --color-text: #1c1c1c;
+  --color-muted: #595959;
+  --color-line: #d4d4d4;
+
+  --font-heading: system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+
+  --space-s: 0.75rem;
+  --space-m: 1.5rem;
+  --space-l: clamp(2.5rem, 6vw, 5rem);
+
+  --width-page: 75rem;
+  --width-text: 38rem;
+}
