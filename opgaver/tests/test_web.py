@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 import pytest
@@ -37,9 +37,9 @@ def browser():
     return TestClient(api.app, headers={"x-opgaver": "1"}, follow_redirects=False)
 
 
-def sign_in(c, sub):
+def sign_in(c, sub, **claims):
     to = c.get("/login").headers["location"]
-    back = httpx.get(to + "&sub=" + sub).headers["location"]
+    back = httpx.get(to + "&" + urlencode({"sub": sub} | claims)).headers["location"]
     return c.get(back)
 
 
@@ -87,6 +87,50 @@ def test_a_person_can_only_be_claimed_once(both):
     assert c.get("/api/me").json()["me"] is None
     assert c.get("/api/today").status_code == 403
     assert c.post("/api/me/claim", json={"id": 1}).status_code == 409
+
+
+@pytest.fixture
+def named(people, database):
+    with database.connection() as c:
+        c.execute("UPDATE person SET key = 'soeren', name = 'Søren' WHERE key = 'a'")
+        c.execute("UPDATE person SET key = 'bo', name = 'Bo' WHERE key = 'b'")
+
+
+@pytest.mark.parametrize("claims, person", [
+    ({"name": "Søren"}, 1),
+    ({"name": "søren Test Testesen", "preferred_username": "st"}, 1),
+    ({"name": "", "preferred_username": "BO"}, 2),
+    ({"name": "Sørensen"}, None),
+    ({"name": "Test Bo"}, None),
+    ({"name": "Søren", "preferred_username": "bo"}, None),   # points to both
+    ({}, None),
+])
+def test_the_name_from_the_sign_in_says_who_it_is(named, claims, person):
+    c = browser()
+    assert sign_in(c, "sub-1", **claims).headers["location"] == "/"
+    assert c.get("/api/me").json()["me"] == person
+
+
+def test_a_name_does_not_take_over_a_person(named):
+    first, other = browser(), browser()
+    sign_in(first, "sub-1", name="Bo")
+    sign_in(other, "sub-2", name="Bo")
+    assert other.get("/api/me").json()["me"] is None
+    sign_in(first, "sub-1", name="Søren")   # a new name later does not make them someone else
+    assert first.get("/api/me").json()["me"] == 2
+
+
+def test_signing_in_before_the_import_does_no_harm(database, people):
+    with database.connection() as c:
+        c.execute("TRUNCATE person CASCADE")
+    b = browser()
+    sign_in(b, "sub-1", name="A")
+    assert b.get("/api/me").json() == {"me": None, "people": [], "settings": None}
+    with database.connection() as c:
+        assert not c.execute("SELECT 1 FROM person").fetchone()
+        c.execute("INSERT INTO person (key, name) VALUES ('a', 'A')")
+    sign_in(b, "sub-1", name="A")
+    assert b.get("/api/me").json()["me"]
 
 
 def test_other_sites_cannot_post(both):

@@ -52,6 +52,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer({"error": "invalid_grant"}, 400)
         now = int(time.time())
         claims = {"iss": ISSUER, "aud": "opgaver", "sub": q["sub"], "iat": now, "exp": now + 300, "nonce": q["nonce"]}
+        claims |= {k: q[k] for k in ("name", "preferred_username") if k in q}
         self.answer({"id_token": jwt.encode(claims, KEY, "RS256", {"kid": "k"}), "access_token": "x"})
 
     def log_message(self, *a):

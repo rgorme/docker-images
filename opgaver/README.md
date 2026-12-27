@@ -80,8 +80,10 @@ python -m opgaver import < house.json
 `owner` can be `null` (they take turns). The rhythms are described in
 `opgaver/plan.py`, the settings in `opgaver/house.py`.
 
-The first time someone signs in, they pick which of the two they are. Whoever
-can sign in can do that, so limit the application to the two of them in the
+The first time someone signs in, the app knows them by what the identity
+provider calls them: the username is the person's `key`, or the full or first
+name is their `name`. If that does not point to exactly one person who is still
+free, they pick which of the two they are. Whoever can sign in can do that, so limit the application to the two of them in the
 identity provider. If someone picked the wrong one, make that person free again
 in the database: `UPDATE person SET subject = NULL WHERE key = 'a';`
 
