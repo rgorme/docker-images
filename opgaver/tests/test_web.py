@@ -95,6 +95,7 @@ def test_other_sites_cannot_post(both):
     assert a.post("/api/medicine", content="nonsense").status_code == 400
     assert a.post("/api/medicine", json=[1]).status_code == 400
     assert a.post("/api/medicine", content="x" * 70000).status_code == 413
+    assert a.post("/api/medicine", content=(b"x" * 1000 for _ in range(70))).status_code == 413  # no length given
 
 
 def test_each_owns_their_colour_and_settings(both):
@@ -136,6 +137,9 @@ def test_pairing_a_screen(both):
     a.post("/api/settings", json={"settings": {"medicine": {"on": True, "share": "missing"}}})
     seen = screen.post("/api/screen/medicine", json={"person": 1, "action": "mark"}).json()
     assert seen["shown"]["at"] and seen["people"][0]["medicine"] == {"state": "private"}
+    a.post("/api/settings", json={"settings": {"medicine": {"share": "never"}}})  # anyone can tap a screen
+    assert screen.get("/api/screen").json()["people"][0]["medicine"] is None
+    assert screen.post("/api/screen/medicine", json={"person": 1, "action": "show"}).status_code == 409
     a.post(f"/api/screens/{found[0]['id']}/remove", json={})
     assert screen.get("/api/screen").status_code == 401
 

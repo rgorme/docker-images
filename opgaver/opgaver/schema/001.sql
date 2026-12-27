@@ -22,7 +22,7 @@ CREATE TABLE task (
     owner_id   int REFERENCES person,            -- NULL: they take turns
     decided    boolean NOT NULL DEFAULT true,    -- false: the owner is still to be agreed
     active     boolean NOT NULL DEFAULT true,
-    created_on date NOT NULL
+    created_on date NOT NULL                     -- or since when it has this rhythm
 );
 
 -- What the task costs each of them. Only the person can change their own row.
@@ -51,6 +51,7 @@ CREATE TABLE occurrence (
 );
 -- A task never piles up: one open occurrence at a time.
 CREATE UNIQUE INDEX occurrence_one_open ON occurrence (task_id) WHERE status = 'open';
+CREATE INDEX occurrence_latest ON occurrence (task_id, id);
 CREATE INDEX occurrence_closed ON occurrence (closed_at) WHERE status = 'done';
 
 -- The day's three, chosen once so they stay put all day.

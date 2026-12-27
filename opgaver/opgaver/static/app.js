@@ -1,4 +1,4 @@
-import { h, svg, icon, api, CATEGORIES, DAYPARTS, LEVELS, DAYS, cap, dateText, list, rhythmText } from "./lib.js";
+import { h, svg, icon, api, CATEGORIES, DAYPARTS, LEVELS, DAYS, cap, dateText, dateIn, list, rhythmText } from "./lib.js";
 import { picture } from "./pictures.js";
 
 const app = document.getElementById("app");
@@ -15,21 +15,27 @@ function toast(text) {
   toastTimer = setTimeout(() => { el.textContent = ""; }, 5000);
 }
 
-/** Runs something from a click: one at a time, with the error shown. */
-let busy = false;
-const doing = (fn) => async (e) => {
-  if (busy) return;
-  busy = true;
-  const button = e && e.currentTarget;
-  if (button && "disabled" in button) button.disabled = true;
-  try { await fn(e); } catch (err) {
-    if (err.status === 401) return signIn();
-    toast(err.message);
-    if (err.status === 409 && here() === "") await load("").catch(() => {});
-  } finally {
-    busy = false;
-    if (button && button.isConnected) button.disabled = false;
-  }
+/** Runs something from a click: one at a time and in order, with the error shown. */
+let queue = Promise.resolve(), pending = 0;
+function inTurn(fn) {
+  pending++;
+  const run = queue.then(fn).finally(() => { pending--; });
+  queue = run.catch(() => {});
+  return run;
+}
+const doing = (fn) => (e) => {
+  if (e && e.type === "submit") e.preventDefault(); // now: later is too late
+  const button = e && (e.submitter || e.currentTarget);
+  if (button && "disabled" in button) { hold = spot(button); button.disabled = true; }
+  return inTurn(async () => {
+    try { await fn(e); } catch (err) {
+      if (err.status === 401) return signIn();
+      toast(err.message);
+      if (err.status === 409 && here() === "") await load("").catch(() => {});
+    } finally {
+      if (button && button.isConnected) button.disabled = false;
+    }
+  });
 };
 
 // -- the frame ---------------------------------------------------------------
@@ -61,15 +67,34 @@ function nav(active) {
     h("a", { href: "#" + to, "aria-current": to === active && "page" }, icon(ic), text)));
 }
 
+// Where the focus was, so a page drawn again does not lose it.
+const spots = () => [...app.querySelectorAll("button, a, input, select, textarea")];
+const label = (el) => el.getAttribute("aria-label") || el.textContent;
+const spot = (el) => (app.contains(el) ? { at: spots().indexOf(el), label: label(el) } : null);
+let hold = null;
+function refocus(was) {
+  const all = spots(), same = all[was.at];
+  const el = same && label(same) === was.label ? same : all.find((x) => was.label && label(x) === was.label) || same;
+  if (el) el.focus({ preventScroll: true });
+}
+
+const PAGES = ["nu", "vis", "opgaver", "opgave", "uge", "indstillinger"];
+const isPage = (route) => PAGES.includes(route.split("/")[0]);
 let shown = null;
 function draw(route, ...parts) {
-  const moved = shown !== route;
+  // An answer that comes after the person has moved on is not shown.
+  if ((route === "" || isPage(route)) && route !== (isPage(here()) ? here() : "")) return;
+  const moved = shown !== route, was = spot(document.activeElement) || hold;
+  hold = null;
   const y = scrollY;
   app.replaceChildren(...parts.filter(Boolean));
   if (moved) {
     scrollTo(0, 0);
     if (shown !== null) app.querySelector("h1")?.focus({ preventScroll: true });
-  } else scrollTo(0, y);
+  } else {
+    scrollTo(0, y);
+    if (was) refocus(was);
+  }
   shown = route;
   theme();
 }
@@ -94,7 +119,7 @@ function tick(o) {
 const daypart = (o) => o.daypart !== "altid" && h("span", null, icon("clock"), DAYPARTS[o.daypart]);
 function why(o) {
   return [
-    o.deadline && h("span", null, icon("flag"), "Skal nås i dag"),
+    o.deadline && h("span", null, icon("flag"), o.overdue ? "Fristen er gået" : "Skal nås i dag"),
     o.cover_for && h("span", null, icon("swap"), `Du dækker for ${name(o.cover_for)}`),
     o.next && h("span", null, icon("relay"), "Stafet: " + o.next + " kommer efter"),
   ];
@@ -147,7 +172,7 @@ function question(t) {
   }
   const f = t.offers[0];
   if (!f) return null;
-  const reply = (yes) => doing(async () => { await update(api("offer/" + f.id, { yes })); if (yes) toast("Tak. Den står på din liste."); });
+  const reply = (yes) => doing(async () => { await update(api("offer/" + f.id, { yes })); if (yes) toast(f.occurrence_id ? "Tak. Den står på din liste." : "Aftalt."); });
   return h("section", { class: "card ask" },
     h("h2", null, f.occurrence_id ? `Kan du tage “${f.title}” i dag?` : f.turns ? `Skal I skiftes til “${f.title}”?` : `Vil du have “${f.title}” fast?`),
     h("div", { class: "meta" }, `${name(f.from_id)} spørger.`, f.level && levelChip(f.level, f.minutes)),
@@ -277,7 +302,7 @@ const MISSIONS = [
   "Tag en gul opgave, før klokken er ti.", "Lav en opgave sammen med musik på.",
   "Lad én ting være godt nok, og stop der.", "Bed om hjælp til én opgave.",
 ];
-const weekKey = (t) => t.date.slice(0, 4) + "-" + week(t.date);
+const weekKey = (t) => String(week(t.date));
 
 function house(rooms) {
   return h("div", { class: "house" }, h("div", { class: "roof" }, "Lyset er tændt, hvor der er i orden"),
@@ -346,7 +371,7 @@ async function drawTasks() {
       pick("daypart", "Alle tidspunkter", Object.entries(DAYPARTS)),
       pick("level", "Al slags energi", [[1, "Let for mig"], [2, "Mellem for mig"], [3, "Hård for mig"]]),
       pick("category", "Alle rum", Object.entries(CATEGORIES)),
-      pick("owner", "Alle", [...S.people.map((p) => [p.id, p.name]), ["null", "På skift"]])), out), nav("opgaver"));
+      pick("owner", "Alle personer", [...S.people.map((p) => [p.id, p.name]), ["null", "På skift"]])), out), nav("opgaver"));
 }
 
 function rhythmFields(r, taskId) {
@@ -380,15 +405,14 @@ function rhythmFields(r, taskId) {
 
 async function drawTask(id) {
   if (!T.tasks.length || id) T = await api("tasks");
-  const old = id && T.tasks.find((t) => t.id === id);
+  const old = id ? T.tasks.find((t) => t.id === id) : null;
   if (id && !old) return go("opgaver");
   const mine = (old && old.effort[S.me]) || [2, 15];
   const t = old ? { ...old, rhythm: { ...old.rhythm } } : { title: "", category: "orden", daypart: "altid", tags: [], steps: [], first_step: "", done_when: "", deadline: false, rhythm: { type: "interval", days: 7 } };
   const e = { level: mine[0], minutes: mine[1] };
   const long = (key, label, hint) => h("label", null, label, h("textarea", { class: "two", maxlength: 200, value: t[key], placeholder: hint, oninput: (ev) => { t[key] = ev.target.value; } }));
   const field = (key, label, hint) => h("label", null, label, h("input", { type: "text", maxlength: 200, value: t[key], placeholder: hint, oninput: (ev) => { t[key] = ev.target.value; } }));
-  const save = doing(async (ev) => {
-    ev.preventDefault();
+  const save = doing(async () => {
     T = await api(id ? "tasks/" + id : "tasks", { ...t, ...e });
     toast("Gemt."); S.today = null; go("opgaver");
   });
@@ -406,14 +430,16 @@ async function drawTask(id) {
         h("fieldset", null, h("legend", null, "Din farve"), choice([[1, "Let"], [2, "Mellem"], [3, "Hård"]], e.level, (v) => { e.level = v; }, (v) => "l" + v)),
         h("label", null, "Minutter for dig", h("input", { type: "number", min: 1, max: 600, inputmode: "numeric", value: e.minutes, oninput: (ev) => { e.minutes = +ev.target.value; } })),
         old && h("p", { class: "soft" }, `${other().name}: ` + (old.effort[other().id] ? `${LEVELS[old.effort[other().id][0]].toLowerCase()}, ${old.effort[other().id][1]} min. Den kan kun ${other().name} ændre.` : "har ikke valgt farve endnu.")),
+        rhythmFields(t.rhythm, id)),
+      // A new task only needs the few above. The rest can wait.
+      h("details", { open: Boolean(id) }, h("summary", null, "Flere detaljer"), h("section", null,
         long("first_step", "Første lille skridt", "Fx: Tag kurven med ned"),
-        rhythmFields(t.rhythm, id),
         h("label", null, "Hvornår på dagen", h("select", { onchange: (ev) => { t.daypart = ev.target.value; } }, Object.entries(DAYPARTS).map(([v, text]) => h("option", { value: v, selected: v === t.daypart }, text)))),
         h("label", null, "Rum", h("select", { onchange: (ev) => { t.category = ev.target.value; } }, Object.entries(CATEGORIES).map(([v, text]) => h("option", { value: v, selected: v === t.category }, text)))),
         h("label", { class: "switch" }, h("input", { type: "checkbox", checked: t.deadline, onchange: (ev) => { t.deadline = ev.target.checked; } }), "Den har en rigtig frist"),
         long("done_when", "Hvornår er den godt nok?", "Fx: Når tøjet ligger på plads"),
         h("label", null, "Små skridt, ét pr. linje", h("textarea", { value: t.steps.join("\n"), oninput: (ev) => { t.steps = ev.target.value.split("\n"); } })),
-        h("label", null, "Mærker, adskilt af komma", h("input", { type: "text", value: t.tags.join(", "), oninput: (ev) => { t.tags = ev.target.value.split(","); } }))),
+        h("label", null, "Mærker, adskilt af komma", h("input", { type: "text", value: t.tags.join(", "), oninput: (ev) => { t.tags = ev.target.value.split(","); } })))),
       h("button", { class: "btn wide", type: "submit" }, "Gem")),
     old && h("button", { class: "link", onclick: doing(async () => {
       if (!confirm(`Skal “${old.title}” væk fra listen?`)) return;
@@ -466,7 +492,12 @@ async function drawSettings(d) {
   const s = d.settings, m = s.medicine;
   const save = (settings, extra) => doing(async () => { d = await api("settings", { settings, ...extra }); S.settings = d.settings; toast("Gemt."); await drawSettings(d); })();
   const toggle = (label, on, set) => h("label", { class: "switch" }, h("input", { type: "checkbox", checked: on, onchange: (e) => set(e.target.checked) }), label);
-  const at = (label, value, set) => h("label", null, label, h("input", { type: "time", value, onchange: (e) => e.target.value && set(e.target.value) }));
+  // A time is typed or turned in several steps, each of them a change: wait until it is done.
+  const at = (label, value, set) => {
+    let timer, sent = value;
+    const commit = (e) => { clearTimeout(timer); const v = e.target.value; if (v && v !== sent) { sent = v; set(v); } };
+    return h("label", null, label, h("input", { type: "time", value, onblur: commit, onchange: (e) => { clearTimeout(timer); timer = setTimeout(commit, 2000, e); } }));
+  };
   const weekdays = (w, set) => h("div", { class: "choice" }, DAYS.map((x, i) => h("button", { "aria-label": x, "aria-pressed": String(w.days.includes(i)), onclick: () => set(w.days.includes(i) ? w.days.filter((y) => y !== i) : [...w.days, i]) }, x.slice(0, 2))));
   const quiet = (i, change) => save({ quiet: s.quiet.map((w, j) => (j === i ? { ...w, ...change } : w)) });
   const fresh = { weekday: 0, weeks: "all", daypart: "aften", label: "" };
@@ -479,8 +510,9 @@ async function drawSettings(d) {
       m.on && [h("div", { class: "row" }, at("Mind mig", m.remind, (remind) => save({ medicine: { remind } })), at("Og igen", m.again, (again) => save({ medicine: { again } }))),
         toggle(`Sig det til ${other().name}, hvis der stadig mangler et flueben`, m.tell_other, (tell_other) => save({ medicine: { tell_other } })),
         h("p", { class: "label" }, `Hvad må ${other().name} se?`),
-        choice([["always", "Altid"], ["missing", "Kun hvis den mangler"], ["never", "Intet"]], m.share, (share) => save({ medicine: { share } }))],
-      h("p", { class: "soft" }, "Appen gemmer kun, at du satte flueben, og hvornår. Aldrig hvad du tager. Det slettes efter en uge.")),
+        choice([["always", "Altid"], ["missing", "Kun hvis den mangler"], ["never", "Intet"]], m.share, (share) => save({ medicine: { share } })),
+        h("p", { class: "soft" }, m.share === "never" ? "Den vises heller ikke på fælles skærme, for dem kan alle trykke på." : "På en fælles skærm kan alle i huset trykke på den og se, hvornår du satte flueben.")],
+      h("p", { class: "soft" }, "Appen gemmer kun, at du satte flueben, og hvornår. Aldrig hvad du tager. Det slettes i appen efter en uge. En backup af databasen kan have det lidt længere.")),
     h("section", { class: "card" }, h("h2", null, "Beskeder"),
       !d.messages_ready && h("p", { class: "note" }, "Beskeder er ikke koblet til endnu."),
       choice([["one", "Én samlet om dagen"], ["needed", "Så mange, der er brug for"]], s.messages, (messages) => save({ messages })),
@@ -520,14 +552,19 @@ function signIn(failed) {
 
 function chooseMe(d) {
   draw("hvem", top("Hvem er du?", "Du vælger kun én gang"), h("main", null, d.people.map((p) =>
-    h("button", { class: "btn wide", disabled: !p.free, onclick: doing(async () => start(await api("me/claim", { id: p.id }))) }, p.name)),
+    h("button", { class: "btn wide", disabled: !p.free, onclick: doing(async () => { if (confirm(`Er du ${p.name}? Det kan ikke laves om her i appen.`)) await start(await api("me/claim", { id: p.id })); }) }, p.name)),
     !d.people.length && h("p", { class: "note" }, "Husstanden er ikke lagt ind endnu.")));
 }
 
-async function load(route) {
-  clearInterval(clock);
+const looks = (t) => JSON.stringify({ ...t, time: t.time.slice(0, 2) });
+async function load(route, onlyIfChanged) {
+  if (!onlyIfChanged) clearInterval(clock);
   const [page, arg] = route.split("/");
-  if (!S.today || page === "") S.today = await api("today");
+  if (!S.today || page === "") {
+    const was = shown === "" && S.today;
+    S.today = await api("today");
+    if (onlyIfChanged && was && looks(was) === looks(S.today)) return;
+  }
   if (page === "nu") return drawFocus(+arg);
   if (page === "vis") return drawView();
   if (page === "opgaver") return drawTasks();
@@ -536,10 +573,10 @@ async function load(route) {
   if (page === "indstillinger") return drawSettings();
   drawToday();
 }
-const show = () => load(here()).catch((e) => {
+const show = (onlyIfChanged) => load(here(), onlyIfChanged).catch((e) => {
   if (e.status === 401) return signIn();
-  if (shown === null) draw("fejl", top("Opgaver", e.message), h("main", null, h("button", { class: "btn", onclick: () => location.reload() }, "Prøv igen")));
-  else toast(e.message);
+  if (shown === here() && S.today) return toast(e.message);
+  draw("fejl", top("Opgaver", e.message), h("main", null, h("button", { class: "btn", onclick: () => show() }, "Prøv igen")), S.settings && nav(here()));
 });
 
 async function start(d) {
@@ -551,7 +588,15 @@ async function start(d) {
 
 addEventListener("hashchange", () => S.me && show());
 // The other person, or the fridge, may have changed something in the meantime.
-const catchUp = () => { if (S.me && !document.hidden && here() === "" && !busy) show(); };
+const catchUp = () => {
+  if (!S.me || document.hidden || here() !== "" || pending) return;
+  // Yesterday's page must not be taken for today's, least of all the morning medicine.
+  if (S.today && S.today.date !== dateIn(S.today.tz)) {
+    S.today = null;
+    draw("fejl", top("Opgaver", "Henter dagen …"), nav(""));
+  }
+  inTurn(() => show(true));
+};
 document.addEventListener("visibilitychange", catchUp);
 setInterval(catchUp, 60000);
 

@@ -22,10 +22,10 @@ def setting(w, pid, **new):
 def test_three_a_day_that_stay_put(world):
     for i in range(5):
         world.task(f"t{i}", every(7))
-    world.task("hund", DAILY)
+    world.task("avis", DAILY)
     first = world.titles(world.a)
-    assert len(first) == 3 and "hund" not in first
-    assert world.titles(world.a, "also") == ["hund"]
+    assert len(first) == 3 and "avis" not in first
+    assert world.titles(world.a, "also") == ["avis"]
     world.task("ny", every(7))
     assert world.titles(world.a) == first
     assert world.titles(world.b) == []
@@ -100,11 +100,11 @@ def test_a_relay_cannot_go_in_circles(world):
 
 
 def test_missed_routines_vanish_quietly(world):
-    world.task("hund", DAILY)
-    assert world.titles(world.a) == ["hund"]
+    world.task("avis", DAILY)
+    assert world.titles(world.a) == ["avis"]
     world.at("2027-01-05 08:00")
     day = world.house.today_for(world.a)
-    assert day["ask"] is None and [o["title"] for o in day["mine"]["picks"]] == ["hund"]
+    assert day["ask"] is None and [o["title"] for o in day["mine"]["picks"]] == ["avis"]
     n = world.conn.execute("SELECT status, count(*) AS n FROM occurrence GROUP BY 1 ORDER BY 1").fetchall()
     assert {r["status"]: r["n"] for r in n} == {"expired": 1, "open": 1}
 
@@ -152,16 +152,16 @@ def test_an_unanswered_offer_goes_back_and_is_not_repeated(world):
 
 
 def test_the_other_covers_when_one_is_away(world):
-    world.house.save_away(world.b, [{"weekday": 2, "weeks": "even", "daypart": "aften", "label": "møde"}])
-    world.task("putte", DAILY, owner="b", daypart="aften")
-    world.task("frokost", DAILY, owner="b", daypart="formiddag")
-    world.at("2027-01-06 08:00")  # week 1
-    assert set(world.titles(world.b)) == {"putte", "frokost"}
-    world.at("2027-01-13 08:00")  # week 2
-    assert world.titles(world.b) == ["frokost"] and world.titles(world.a) == ["putte"]
+    world.house.save_away(world.b, [{"weekday": 5, "weeks": "odd", "daypart": "formiddag", "label": "kor"}])
+    world.task("avis", DAILY, owner="b", daypart="formiddag")
+    world.task("te", DAILY, owner="b", daypart="aften")
+    world.at("2027-01-16 08:00")  # week 2
+    assert set(world.titles(world.b)) == {"avis", "te"}
+    world.at("2027-01-23 08:00")  # week 3
+    assert world.titles(world.b) == ["te"] and world.titles(world.a) == ["avis"]
     assert world.house.today_for(world.a)["mine"]["picks"][0]["cover_for"] == world.b
-    world.at("2027-01-14 08:00")
-    assert set(world.titles(world.b)) == {"putte", "frokost"}
+    world.at("2027-01-24 08:00")
+    assert set(world.titles(world.b)) == {"avis", "te"}
 
 
 def test_taking_turns(world):
@@ -221,11 +221,12 @@ def test_messages(world):
     setting(world, world.a, medicine={"on": True, "remind": "06:30", "again": "07:15", "tell_other": True})
     setting(world, world.b, medicine={"on": True, "remind": "06:30", "again": "07:15", "tell_other": False})
     world.at("2027-01-04 06:35")
-    assert kinds(world) == ["medicine-1", "medicine-1"]
+    assert kinds(world) == ["morning-1", "morning-1"]
     world.at("2027-01-04 07:20")
-    assert kinds(world, world.a) == ["digest", "medicine-1", "medicine-2"]  # nothing about b
-    assert kinds(world, world.b) == ["digest", "medicine-1", "medicine-2", f"medicine-other-{world.a}"]
-    assert "medicin" not in " ".join(m["title"] + m["message"] for m in messages.due_messages(world.house)).lower()
+    assert kinds(world, world.a) == ["digest", "morning-1", "morning-2"]  # nothing about b
+    assert kinds(world, world.b) == ["digest", "morning-1", "morning-2", f"morning-other-{world.a}"]
+    leaves = " ".join(m["title"] + m["message"] + m["kind"] for m in messages.due_messages(world.house))
+    assert "medicin" not in leaves.lower()  # the kind is in the tag
     world.house.mark_medicine(world.a, True)
     world.house.mark_medicine(world.b, True)
     assert kinds(world) == ["digest", "digest"]
@@ -310,3 +311,160 @@ def test_a_message_is_sent_once_and_waits_for_quiet_hours(database):
     assert messages.run(at("09:01"), deliver) == 0    # b wants peace until noon
     assert messages.run(at("12:00"), deliver) == 1 and messages.run(at("12:01"), deliver) == 0
     assert sent == [("a", "digest"), ("b", "digest"), ("b", "offer")]
+
+
+# -- what falls between two chairs --------------------------------------------
+
+def test_done_late_does_not_cancel_the_next_one(world):
+    world.task("skrald", WEEKLY)
+    world.house.prepare()
+    world.at("2027-01-10 18:00")  # Sunday, six days late
+    world.house.prepare()
+    world.house.complete(world.a, world.occ("skrald")["id"])
+    world.at("2027-01-11 08:00")
+    assert world.titles(world.a) == ["skrald"]
+
+
+def test_done_the_evening_before_covers_the_day(world):
+    tid = world.task("skrald", WEEKLY)
+    world.house.prepare()
+    world.house.complete(world.a, world.occ("skrald")["id"])
+    world.at("2027-01-10 18:00")
+    world.house.add_to_today(world.a, tid)
+    world.house.complete(world.a, world.occ("skrald")["id"])
+    world.at("2027-01-11 08:00")
+    assert world.titles(world.a) == []
+    world.at("2027-01-18 08:00")
+    assert world.titles(world.a) == ["skrald"]
+
+
+def test_asking_the_other_answers_the_question(world):
+    world.task("t", every(7))
+    world.house.prepare()
+    world.at("2027-01-05 08:00")
+    oid = world.house.today_for(world.a)["ask"]["id"]
+    world.house.offer(world.a, world.house.occ(oid))
+    assert world.house.today_for(world.a)["ask"] is None
+
+
+def test_a_no_puts_the_task_back_in_sight(world):
+    world.task("t", every(7))
+    world.house.prepare()
+    world.house.offer(world.a, world.house.occ(world.occ("t")["id"]))
+    assert world.titles(world.a) == []
+    world.house.reply(world.b, world.house.today_for(world.b)["offers"][0]["id"], False)
+    assert world.titles(world.a) == ["t"]
+
+
+def test_a_deadline_stays_in_sight_until_the_other_says_yes(world):
+    world.task("skrald", WEEKLY, deadline=True)
+    world.house.prepare()
+    world.house.offer(world.a, world.house.occ(world.occ("skrald")["id"]))
+    assert world.titles(world.a, "also") == ["skrald"]
+    world.house.reply(world.b, world.house.today_for(world.b)["offers"][0]["id"], True)
+    assert world.titles(world.a, "also") == [] and world.titles(world.b) == ["skrald"]
+
+
+def test_a_question_goes_away_with_the_task(world):
+    tid = world.task("t", every(7), owner="a")
+    setting(world, world.b, messages="needed")
+    world.house.prepare()
+    oid = world.occ("t")["id"]
+    world.house.offer(world.a, world.house.occ(oid))
+    world.house.skip(world.a, oid)
+    assert world.house.today_for(world.b)["offers"] == []
+    world.house.set_owner(world.a, tid, world.b, False)
+    world.house.archive(tid)
+    assert not [k for k in kinds(world, world.b) if k.startswith("offer")]
+
+
+def test_a_task_given_for_good_moves_now(world):
+    for i in range(4):
+        world.task(f"t{i}", every(7))
+    world.house.prepare()
+    waiting = next(f"t{i}" for i in range(4) if f"t{i}" not in world.titles(world.a))
+    tid = world.occ(waiting)["task_id"]
+    world.house.set_owner(world.a, tid, world.b, False)
+    world.house.reply(world.b, world.house.today_for(world.b)["offers"][0]["id"], True)
+    assert world.occ(waiting)["owner_id"] == world.b
+
+
+def test_taking_a_task_answers_the_question_about_it(world):
+    tid = world.task("t", every(7))
+    world.house.set_owner(world.a, tid, world.b, False)
+    world.house.set_owner(world.b, tid, world.b, False)
+    assert world.house.today_for(world.b)["offers"] == []
+
+
+def test_a_stand_in_has_it_for_that_day_only(world):
+    world.house.save_away(world.b, [{"weekday": 0, "weeks": "all", "daypart": "aften", "label": "kor"}])
+    world.at("2027-01-04 06:00")
+    world.task("te", WEEKLY, owner="b", daypart="aften")
+    assert world.titles(world.a) == ["te"]
+    world.at("2027-01-05 08:00")
+    day = world.house.today_for(world.a)
+    assert day["ask"] is None and world.titles(world.a) == []
+    assert world.titles(world.b) == ["te"]
+
+
+def test_a_new_date_moves_the_task(world):
+    def save(tid, day):
+        world.house.save_task(world.a, {"title": "syn", "category": "ude", "daypart": "altid",
+                                        "rhythm": {"type": "once", "date": day}}, tid)
+
+    tid = world.task("syn", {"type": "once", "date": "2027-01-04"})
+    assert world.titles(world.a) == ["syn"]
+    save(tid, "2027-01-08")
+    assert world.titles(world.a) == []
+    world.at("2027-01-07 08:00")  # a day early
+    world.house.add_to_today(world.a, tid)
+    world.house.complete(world.a, world.occ("syn")["id"])
+    world.at("2027-01-09 08:00")
+    assert world.titles(world.a) == []
+    save(tid, "2027-01-20")  # and again next time
+    world.at("2027-01-20 08:00")
+    assert world.titles(world.a) == ["syn"]
+
+
+def test_a_new_task_fills_an_empty_day(world):
+    world.house.prepare()
+    new = {"title": "ny", "category": "orden", "daypart": "altid", "rhythm": every(7)}
+    world.house.save_task(world.a, new)
+    assert world.titles(world.a) == ["ny"]
+    for i in range(3):
+        world.house.save_task(world.a, new | {"title": f"t{i}"})
+    assert len(world.titles(world.a)) == 3
+
+
+def test_a_low_day_is_nobody_elses_business(world):
+    world.house.set_low(world.a, True)
+    assert "low" not in world.house.today_for(world.b)["others"][world.a]
+    assert all("low" not in p for p in world.house.screen()["people"])
+
+
+def test_the_app_is_in_use_when_only_the_screen_is(world):
+    world.conn.execute("UPDATE person SET last_seen = %s", (world.now,))
+    tid = world.task("t", every(7))
+    world.at("2027-01-12 08:00")
+    assert world.house.pause()
+    for pid in (world.a, world.b):
+        world.house.add_to_today(pid, tid)
+        world.house.complete(pid, world.occ("t")["id"])
+    assert not world.house.pause()
+
+
+def test_a_deadline_that_has_passed_is_not_today(world):
+    world.task("skrald", WEEKLY, owner="b", deadline=True)
+    world.at("2027-01-04 16:45")
+    assert kinds(world, world.b) == ["deadline"]
+    world.at("2027-01-05 16:45")
+    world.house.prepare()
+    world.house.set_low(world.b, False)
+    assert kinds(world, world.b) == []
+
+
+def test_the_message_says_what_is_asked(world):
+    tid = world.task("t", every(7))
+    world.house.set_owner(world.a, tid, world.b, False)
+    assert [m["message"] for m in messages.due_messages(world.house) if m["kind"].startswith("offer")] == [
+        "Vil du have den fast: t?"]
