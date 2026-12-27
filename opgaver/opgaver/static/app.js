@@ -78,7 +78,7 @@ function refocus(was) {
   if (el) el.focus({ preventScroll: true });
 }
 
-const PAGES = ["nu", "vis", "opgaver", "opgave", "uge", "indstillinger"];
+const PAGES = ["nu", "gjort", "vis", "opgaver", "opgave", "uge", "indstillinger", "fylder"];
 const isPage = (route) => PAGES.includes(route.split("/")[0]);
 let shown = null;
 function draw(route, ...parts) {
@@ -128,16 +128,17 @@ function why(o) {
 function card(o) {
   const done = o.status === "done";
   return h("article", { class: `card task l${o.level}${done ? " done" : ""}` },
-    h("button", { class: "open", onclick: () => !done && go("nu/" + o.id) },
+    h("button", { class: "open", onclick: () => go((done ? "gjort/" : "nu/") + o.id) },
       h("h3", null, o.title),
       !done && o.first_step && h("span", { class: "step" }, "Start med: " + o.first_step),
-      h("span", { class: "meta" }, done ? "Gjort kl. " + o.closed_at : [h("span", null, `${LEVELS[o.level]} · ${o.minutes} min`), daypart(o), why(o)])),
+      h("span", { class: "meta" }, done ? doneText(o) : [h("span", null, `${LEVELS[o.level]} · ${o.minutes} min`), daypart(o), why(o)])),
     tick(o));
 }
 
+const doneText = (o) => [h("span", null, (S.today.yesterday.some((x) => x.id === o.id) ? "Gjort i går kl. " : "Gjort kl. ") + o.closed_at), h("span", { class: "change" }, "Ret tiden")];
 const line = (o) => h("div", { class: "row" },
-  h("button", { class: "open", onclick: () => o.status === "open" && go("nu/" + o.id) }, h(o.status === "open" ? "b" : "span", null, o.title),
-    h("span", { class: "meta" }, o.status === "open" ? [`${LEVELS[o.level]} · ${o.minutes} min`, daypart(o), why(o)] : "Gjort kl. " + o.closed_at)), tick(o));
+  h("button", { class: "open", onclick: () => go((o.status === "open" ? "nu/" : "gjort/") + o.id) }, h(o.status === "open" ? "b" : "span", null, o.title),
+    h("span", { class: "meta" }, o.status === "open" ? [`${LEVELS[o.level]} · ${o.minutes} min`, daypart(o), why(o)] : doneText(o))), tick(o));
 
 function morning(t) {
   if (!t.medicine.on) return null;
@@ -185,14 +186,32 @@ function awayNotes(t) {
     `${a.person === S.me ? "Du" : name(a.person)} har ${a.label} ${a.daypart === "aften" ? "i aften" : "i " + a.daypart}.`));
 }
 
-function doneToday(t) {
-  if (!t.done.length) return null;
-  return h("section", null, h("h2", null, "Gjort i dag"), h("div", { class: "lines" }, t.done.map((o) => h("div", { class: "row" },
-    h("span", { class: "grow" }, h("b", null, o.title), h("span", { class: "meta" }, `${o.closed_by === S.me ? "Dig" : name(o.closed_by)}, kl. ${o.closed_at}`)),
+const doneRows = (rows) => h("div", { class: "lines" }, rows.map((o) => h("div", { class: "row" },
+    h("button", { class: "open", onclick: () => go("gjort/" + o.id) }, h("b", null, o.title),
+      h("span", { class: "meta" }, h("span", null, `${o.closed_by === S.me ? "Dig" : name(o.closed_by)}, kl. ${o.closed_at}`), h("span", { class: "change" }, "Ret tiden"))),
     o.closed_by !== S.me
       ? h("button", { class: "heart row", "aria-pressed": String(o.thanked), disabled: o.thanked,
         onclick: doing(async () => { await update(act(o, "thanks")); toast(`${name(o.closed_by)} får dit tak.`); }) }, icon("heart"), o.thanked ? "Takket" : "Sig tak")
-      : o.thanked && h("span", { class: "heart row", "aria-pressed": "true" }, icon("heart"), `Tak fra ${other().name}`)))));
+      : o.thanked && h("span", { class: "heart row", "aria-pressed": "true" }, icon("heart"), `Tak fra ${other().name}`))));
+
+function doneToday(t) {
+  return [t.done.length > 0 && h("section", null, h("h2", null, "Gjort i dag"), doneRows(t.done)),
+    t.yesterday.length > 0 && h("details", null, h("summary", null, `Gjort i går (${t.yesterday.length})`), h("section", null, doneRows(t.yesterday)))];
+}
+
+/** When something was really done. It starts as the moment of the tick. */
+function drawDone(id) {
+  const o = [...S.today.done, ...S.today.yesterday].find((x) => x.id === id);
+  if (!o) return go("");
+  const v = { yesterday: !S.today.done.includes(o), at: o.closed_at.replace(".", ":") };
+  draw("gjort/" + id, top(o.title, "Hvornår blev den gjort?", { back: "" }), h("main", null,
+    h("form", { onsubmit: doing(async () => {
+      S.today = await act(o, "time", v); go("");
+      toast(`Gjort ${v.yesterday ? "i går " : ""}kl. ${v.at.replace(":", ".")}.`);
+    }) },
+      choice([[false, "I dag"], [true, "I går"]], v.yesterday, (x) => { v.yesterday = x; }),
+      h("label", null, "Klokken", h("input", { type: "time", required: true, value: v.at, oninput: (e) => { v.at = e.target.value; } })),
+      h("button", { class: "btn wide", type: "submit" }, "Gem"))));
 }
 
 function drawToday() {
@@ -453,7 +472,8 @@ async function drawWeek(w) {
   T.tasks = w.tasks;
   const by = (id) => w.tasks.find((t) => t.id === id);
   const settle = (id, owner, text) => doing(async () => { await api(`tasks/${id}/owner`, { owner, together: true }); S.today = null; if (text) toast(text); await drawWeek(); });
-  const max = Math.max(1, ...S.people.map((p) => w.load[p.id].points));
+  const carried = (id) => w.always[id].reduce((sum, a) => sum + a.points, 0);
+  const max = Math.max(1, ...S.people.map((p) => w.load[p.id].points + carried(p.id)));
   const saveReview = (extra) => api("week", { discussions: w.review.discussions, note: w.review.note, ...extra });
   const done = S.people.map((p) => w.done[p.id].count), total = done.reduce((a, b) => a + b, 0);
   const undecided = w.undecided.map(by).slice(0, 3);
@@ -470,12 +490,17 @@ async function drawWeek(w) {
       h("p", { class: "soft" }, `${w.undecided.length} ${w.undecided.length === 1 ? "opgave" : "opgaver"} mangler en fast aftale. Tag højst tre ad gangen.`),
       undecided.map((t) => h("div", { class: "card" }, h("h3", null, t.title), h("div", { class: "meta" }, both(t)),
         h("div", { class: "choice" }, S.people.map((p) => h("button", { onclick: settle(t.id, p.id, "Aftalt.") }, p.name)), h("button", { onclick: settle(t.id, null, "Aftalt.") }, "Vi skiftes"))))),
-    h("section", null, h("h2", null, "En almindelig uge"), h("p", { class: "soft" }, "Point efter jeres egne farver: let er 1, mellem er 2 og hård er 3."),
+    h("section", null, h("h2", null, "En almindelig uge"), h("p", { class: "soft" }, "Point efter jeres egne farver: let er 1, mellem er 2 og hård er 3. Det, der fylder hver dag, tæller som en daglig opgave, og fire timers arbejde tæller som én opgave."),
       h("div", { class: "card bars" }, S.people.map((p) => {
         const l = w.load[p.id], fill = h("i"); fill.style.width = `${(100 * l.points) / max}%`;
         const hours = l.minutes / 60;
-        return h("div", null, h("div", { class: "row between" }, h("b", null, p.name), `${Math.round(l.points)} point · ca. ${hours < 1 ? Math.round(l.minutes) + " min" : hours.toFixed(1).replace(".", ",") + " timer"}`), h("div", { class: "bar" }, fill));
-      })),
+        const more = h("i", { class: "more" }), extra = carried(p.id);
+        more.style.width = `${(100 * extra) / max}%`;
+        return h("div", null, h("div", { class: "row between" }, h("b", null, p.name), `${Math.round(l.points + extra)} point`), h("div", { class: "bar" }, fill, more),
+          h("p", { class: "soft" }, `Opgaver: ${Math.round(l.points)} point, ca. ${hours < 1 ? Math.round(l.minutes) + " min" : decimal(hours.toFixed(1)) + " timer"}`),
+          w.always[p.id].length > 0 && h("p", { class: "soft" }, "Fylder altid: " + w.always[p.id].map((a) => `${a.label || "noget privat"} ${Math.round(a.points)}`).join(", ")));
+      }), h("p", { class: "key" }, h("i"), "Opgaver", h("i", { class: "more" }), "Det, der altid fylder")),
+      h("button", { class: "link", onclick: () => go("fylder/ny") }, "Tilføj noget, der altid fylder for dig"),
       w.suggestions.length > 0 && h("p", { class: "soft" }, "Vil I have det mere lige, kan I flytte en af de her:"),
       w.suggestions.map((s) => h("div", { class: "card" }, h("h3", null, by(s.task_id).title), h("div", { class: "meta" }, both(by(s.task_id))),
         h("button", { class: "btn quiet", onclick: settle(s.task_id, s.to, "Aftalt.") }, icon("swap"), `Flyt til ${name(s.to)}`)))),
@@ -484,6 +509,33 @@ async function drawWeek(w) {
         : h("p", { class: "note" }, icon("week"), "Ingen faste aftaler.")),
     h("section", null, h("label", null, "Hvad virkede ikke? Hvad skal vi ændre?", h("textarea", { value: w.review.note, onchange: (e) => { w.review.note = e.target.value; doing(async () => { await saveReview({}); toast("Gemt."); })(); } })))),
     nav("uge"));
+}
+
+// -- what one always carries -------------------------------------------------
+const decimal = (x) => String(x).replace(".", ",");
+const alwaysText = (a) => `${LEVELS[a.level]} · ${a.hours == null ? "hver dag" : decimal(a.hours) + " timer om ugen"} · ${Math.round(a.points)} point`;
+
+async function drawAlways(id) {
+  const old = id ? (await api("always")).always.find((a) => a.id === id) : null;
+  if (id && !old) return go("indstillinger");
+  const a = old ? { ...old } : { label: "", level: 2, hours: 37, shared: true };
+  const box = h("div", { class: "card" });
+  let hours = a.hours || 37;
+  const paint = () => box.replaceChildren(
+    h("p", { class: "label" }, "Hvordan fylder det?"),
+    choice([[true, "Et antal timer om ugen"], [false, "Lidt hver dag, hele tiden"]], a.hours != null, (timed) => { a.hours = timed ? hours : null; if (!old) a.shared = timed; paint(); }),
+    a.hours != null ? h("label", null, "Timer om ugen", h("input", { type: "number", min: 0.5, max: 100, step: 0.5, inputmode: "decimal", value: a.hours, oninput: (e) => { hours = a.hours = +e.target.value; } }))
+      : h("p", { class: "soft" }, "Fx noget, du skal huske, holde øje med eller tage hensyn til hver dag."),
+    h("label", { class: "switch" }, h("input", { type: "checkbox", checked: a.shared, onchange: (e) => { a.shared = e.target.checked; } }), `${other().name} må se navnet`),
+    h("p", { class: "soft" }, `Uden flueben ser ${other().name} kun pointene og “noget privat”.`));
+  paint();
+  draw("fylder/" + (id || "ny"), top(old ? "Ret det, der fylder" : "Noget, der altid fylder", "Tæller med i ugen, men skal ikke krydses af", { back: "indstillinger" }), h("main", null,
+    h("form", { onsubmit: doing(async () => { await api(id ? "always/" + id : "always", a); toast("Gemt."); go("indstillinger"); }) },
+      h("label", null, "Hvad er det?", h("input", { type: "text", maxlength: 60, required: true, value: a.label, placeholder: "Fx: arbejde", oninput: (e) => { a.label = e.target.value; } })),
+      box,
+      h("fieldset", null, h("legend", null, "Hvor meget fylder det for dig?"), choice([[1, "Let"], [2, "Mellem"], [3, "Hårdt"]], a.level, (v) => { a.level = v; }, (v) => "l" + v)),
+      h("button", { class: "btn wide", type: "submit" }, "Gem")),
+    old && h("button", { class: "link", onclick: doing(async () => { if (confirm(`Skal “${old.label}” væk?`)) { await api(`always/${id}/remove`, {}); go("indstillinger"); } }) }, "Fjern")));
 }
 
 // -- settings ----------------------------------------------------------------
@@ -528,6 +580,9 @@ async function drawSettings(d) {
       toggle("Nyt billede hver dag", s.picture_daily, (picture_daily) => save({ picture_daily })),
       toggle("Nye farver hver uge", s.theme_weekly, (theme_weekly) => save({ theme_weekly })),
       toggle("Ugens mission", s.mission, (mission) => save({ mission }))),
+    h("section", { class: "card" }, h("h2", null, "Det, der altid fylder"), h("p", { class: "soft" }, "Arbejde og andet, du altid bærer på. Det tæller med i ugens point, men skal ikke krydses af."),
+      d.always.map((a) => h("div", { class: "row" }, h("button", { class: "open grow", onclick: () => go("fylder/" + a.id) }, h("b", null, a.label), h("span", { class: "meta" }, h("span", null, alwaysText(a)), h("span", { class: "change" }, "Ret"))))),
+      h("button", { class: "btn quiet", onclick: () => go("fylder/ny") }, icon("plus"), "Tilføj")),
     h("section", { class: "card" }, h("h2", null, "Mine faste aftaler"), h("p", { class: "soft" }, `Så har ${other().name} automatisk de opgaver, du ellers skulle nå imens.`),
       d.away.map((a, i) => h("div", { class: "row" }, h("span", { class: "grow" }, h("b", null, a.label), h("br"), `${cap(DAYS[a.weekday])} ${a.daypart}, ${{ all: "hver uge", even: "lige uger", odd: "ulige uger" }[a.weeks]}`),
         h("button", { class: "round", "aria-label": "Fjern " + a.label, onclick: () => save({}, { away: d.away.filter((_, j) => j !== i) }) }, icon("close")))),
@@ -573,6 +628,8 @@ async function load(route, onlyIfChanged) {
     if (onlyIfChanged && was && looks(was) === looks(S.today)) return;
   }
   if (page === "nu") return drawFocus(+arg);
+  if (page === "gjort") return drawDone(+arg);
+  if (page === "fylder") return drawAlways(arg === "ny" ? 0 : +arg);
   if (page === "vis") return drawView();
   if (page === "opgaver") return drawTasks();
   if (page === "opgave") return drawTask(arg === "ny" ? 0 : +arg);

@@ -12,6 +12,9 @@ repository; it is imported into the database.
   each person's own points.
 - **Every task has an owner**, or they take turns. Nobody is handed a task
   without saying yes. Regular absences move tasks to the other automatically.
+- **What is always there.** Work, or something on their mind every day, counts in
+  the week's load without being a task. Each person adds their own, and chooses
+  whether the other sees its name or only its points. `/mcp` leaves it out.
 - **Relays.** A task can come after another, so whoever starts the laundry does
   not have to finish it.
 - **No blame.** A missed routine is gone the next day. For other tasks each
