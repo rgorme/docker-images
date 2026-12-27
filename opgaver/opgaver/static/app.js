@@ -144,7 +144,8 @@ function morning(t) {
   if (!t.medicine.on) return null;
   const set = (marked) => doing(() => update(api("medicine", { marked })));
   if (t.medicine.at) {
-    return h("div", { class: "taken" }, icon("check"), h("span", { class: "grow" }, `Morgenmedicin markeret kl. ${t.medicine.at}`),
+    return h("div", { class: "taken" }, icon("check"), h("button", { class: "open grow", onclick: () => go("gjort/morgen") }, `Morgenmedicin markeret kl. ${t.medicine.at}`,
+        h("span", { class: "meta" }, h("span", { class: "change" }, "Ret tiden"))),
       h("button", { class: "link", onclick: set(false) }, "Fortryd"));
   }
   return h("button", { class: "morning", onclick: set(true) }, icon("morning"),
@@ -201,15 +202,16 @@ function doneToday(t) {
 
 /** When something was really done. It starts as the moment of the tick. */
 function drawDone(id) {
-  const o = [...S.today.done, ...S.today.yesterday].find((x) => x.id === id);
+  const m = id === "morgen" && S.today.medicine.at && { title: "Morgenmedicin", closed_at: S.today.medicine.at };
+  const o = m || [...S.today.done, ...S.today.yesterday].find((x) => x.id === id);
   if (!o) return go("");
-  const v = { yesterday: !S.today.done.includes(o), at: o.closed_at.replace(".", ":") };
-  draw("gjort/" + id, top(o.title, "Hvornår blev den gjort?", { back: "" }), h("main", null,
+  const v = { yesterday: !m && !S.today.done.includes(o), at: o.closed_at.replace(".", ":") };
+  draw("gjort/" + id, top(o.title, m ? "Hvornår tog du den i dag?" : "Hvornår blev den gjort?", { back: "" }), h("main", null,
     h("form", { onsubmit: doing(async () => {
-      S.today = await act(o, "time", v); go("");
-      toast(`Gjort ${v.yesterday ? "i går " : ""}kl. ${v.at.replace(":", ".")}.`);
+      S.today = await (m ? api("medicine", { at: v.at }) : act(o, "time", v)); go("");
+      toast(`${m ? "Markeret" : "Gjort"} ${v.yesterday ? "i går " : ""}kl. ${v.at.replace(":", ".")}.`);
     }) },
-      choice([[false, "I dag"], [true, "I går"]], v.yesterday, (x) => { v.yesterday = x; }),
+      !m && choice([[false, "I dag"], [true, "I går"]], v.yesterday, (x) => { v.yesterday = x; }),
       h("label", null, "Klokken", h("input", { type: "time", required: true, value: v.at, oninput: (e) => { v.at = e.target.value; } })),
       h("button", { class: "btn wide", type: "submit" }, "Gem"))));
 }
@@ -628,7 +630,7 @@ async function load(route, onlyIfChanged) {
     if (onlyIfChanged && was && looks(was) === looks(S.today)) return;
   }
   if (page === "nu") return drawFocus(+arg);
-  if (page === "gjort") return drawDone(+arg);
+  if (page === "gjort") return drawDone(arg === "morgen" ? arg : +arg);
   if (page === "fylder") return drawAlways(arg === "ny" ? 0 : +arg);
   if (page === "vis") return drawView();
   if (page === "opgaver") return drawTasks();

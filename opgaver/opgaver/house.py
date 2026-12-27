@@ -319,19 +319,23 @@ class House:
         self.conn.execute("DELETE FROM thanks WHERE occurrence_id = %s", (oid,))
         self.conn.execute("UPDATE occurrence SET status = 'open', closed_at = NULL, closed_by = NULL WHERE id = %s", (oid,))
 
+    def _moment(self, day: date, clock: str) -> datetime:
+        try:
+            at = time.fromisoformat(clock)
+        except (TypeError, ValueError):
+            raise Invalid("Skriv et klokkeslæt.") from None
+        moment = datetime.combine(day, at.replace(tzinfo=None), config.TZ)
+        if moment > self.now:
+            raise Invalid("Det tidspunkt er ikke kommet endnu.")
+        return moment
+
     def done_at(self, oid: int, yesterday: bool, clock: str) -> None:
         """When it was really done: today or yesterday, as far back as the page shows."""
         o = self.occ(oid, "done")
         if o["closed_at"] < self.midnight_before:
             raise Invalid("Den er fra en tidligere dag og kan ikke ændres.")
-        try:
-            at = time.fromisoformat(clock)
-        except (TypeError, ValueError):
-            raise Invalid("Skriv et klokkeslæt.") from None
         day = self.today - timedelta(days=int(yesterday))
-        closed = datetime.combine(day, at.replace(tzinfo=None), config.TZ)
-        if closed > self.now:
-            raise Invalid("Det tidspunkt er ikke kommet endnu.")
+        closed = self._moment(day, clock)
         self.conn.execute("UPDATE occurrence SET closed_at = %s, first_due = least(first_due, %s) WHERE id = %s",
                           (closed, day, oid))  # ticked after midnight, it was the day before's
         task = self.one(TASK + " WHERE t.id = %s AND t.active", o["task_id"])
@@ -477,6 +481,12 @@ class House:
                               (pid, self.today, self.now))
         else:
             self.conn.execute("DELETE FROM medicine WHERE person_id = %s AND day = %s", (pid, self.today))
+
+    def medicine_time(self, pid: int, clock: str) -> None:
+        """When it was really taken today. Only the person's own page can change it."""
+        if not self.one("UPDATE medicine SET marked_at = %s WHERE person_id = %s AND day = %s RETURNING day",
+                        self._moment(self.today, clock), pid, self.today):
+            raise Invalid("Der er ikke sat flueben i dag.")
 
     def medicine_seen_by_other(self, pid: int) -> dict | None:
         """What the other may see, as this person chose it."""
