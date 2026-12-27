@@ -558,7 +558,7 @@ function chooseMe(d) {
   if (!d.people.length) return draw("hvem", top("Næsten klar", "Husstanden er ikke lagt ind endnu"), h("main", null,
     h("a", { class: "btn wide", href: "/login" }, "Prøv igen"),
     h("button", { class: "link", onclick: signOut }, "Log ud")));
-  draw("hvem", top("Hvem er du?", "Du vælger kun én gang"), h("main", null, d.people.map((p) =>
+  draw("hvem", top("Hvem er du?", "Du vælger kun én gang"), h("main", { class: "choose" }, d.people.map((p) =>
     h("button", { class: "btn wide", disabled: !p.free, onclick: doing(async () => { if (confirm(`Er du ${p.name}? Det kan ikke laves om her i appen.`)) await start(await api("me/claim", { id: p.id })); }) }, p.name)),
     h("button", { class: "link", onclick: signOut }, "Log ud")));
 }
@@ -607,6 +607,10 @@ const catchUp = () => {
   inTurn(() => show(true));
 };
 document.addEventListener("visibilitychange", catchUp);
+// Signed in from another browser meanwhile: then "Hvem er du?" has its answer.
+document.addEventListener("visibilitychange", () => {
+  if (!S.me && !document.hidden && document.querySelector(".choose")) api("me").then((d) => d.me && start(d)).catch(() => {});
+});
 setInterval(catchUp, 60000);
 
 const arrived = new URLSearchParams(location.search).get("login");
