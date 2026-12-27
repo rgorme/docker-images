@@ -1,7 +1,8 @@
 """Messages to the phones, sent by Home Assistant.
 
 They pass through Apple's push service on the way, outside the house, so
-nothing about medicine is spelled out in them. The wording never blames.
+nothing about medicine is spelled out in them, and that goes for the kind too:
+it is in the tag. The wording never blames.
 """
 
 import threading
@@ -14,7 +15,7 @@ from . import config, plan
 from .db import pool
 from .house import House, settings_of
 
-MEDICINE_TITLE = "Godmorgen"
+MORNING_TITLE = "Godmorgen"
 
 
 def names(titles: list[str]) -> str:
@@ -39,7 +40,7 @@ def due_messages(h: House) -> list[dict]:
         s = settings_of(p)
         often = s["messages"] == "needed"
         day = h.day_of(pid)
-        offers = h.all("SELECT f.id, t.title, q.name, f.occurrence_id FROM offer f JOIN task t ON t.id = f.task_id"
+        offers = h.all("SELECT f.id, t.title, q.name, f.occurrence_id, f.turns FROM offer f JOIN task t ON t.id = f.task_id"
                        " JOIN person q ON q.id = f.from_id WHERE f.to_id = %s AND f.accepted IS NULL ORDER BY f.id", pid)
 
         if 0 <= minutes_since(s["digest"]) < 180:
@@ -59,17 +60,20 @@ def due_messages(h: House) -> list[dict]:
         m = s["medicine"]
         if m["on"] and not h.medicine_at(pid):
             if 0 <= minutes_since(m["remind"]) < 120:
-                add(pid, "medicine-1", MEDICINE_TITLE, "Du har ikke sat flueben ved morgenen endnu.", quiet=False)
+                add(pid, "morning-1", MORNING_TITLE, "Du har ikke sat flueben ved morgenen endnu.", quiet=False)
             if 0 <= minutes_since(m["again"]) < 120:
-                add(pid, "medicine-2", MEDICINE_TITLE, "Der mangler stadig et flueben ved morgenen.", quiet=False)
+                add(pid, "morning-2", MORNING_TITLE, "Der mangler stadig et flueben ved morgenen.", quiet=False)
                 if m["tell_other"] and len(h.people) > 1:
-                    add(h.other(pid), f"medicine-other-{pid}", MEDICINE_TITLE,
+                    add(h.other(pid), f"morning-other-{pid}", MORNING_TITLE,
                         f"{p['name']} har ikke sat flueben ved morgenen endnu.", quiet=False)
 
         if often:
             for o in offers:
-                add(pid, f"offer-{o['id']}", f"{o['name']} spørger", f"Kan du tage: {o['title']}?")
-            late = [o["title"] for o in day["picks"] + day["also"] if o["deadline"] and o["status"] == "open"]
+                add(pid, f"offer-{o['id']}", f"{o['name']} spørger",
+                    (f"Kan du tage: {o['title']}?" if o["occurrence_id"] else
+                     f"Skal I skiftes til: {o['title']}?" if o["turns"] else f"Vil du have den fast: {o['title']}?"))
+            late = [o["title"] for o in day["picks"] + day["also"]
+                    if o["deadline"] and not o["overdue"] and o["status"] == "open"]
             if late and 0 <= minutes_since("16:30") < 240:
                 add(pid, "deadline", "Skal nås i dag", names(late) + ".")
             for t in h.all("SELECT o.id, t.title, q.name FROM thanks x JOIN occurrence o ON o.id = x.occurrence_id"

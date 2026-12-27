@@ -17,7 +17,9 @@ repository; it is imported into the database.
 - **No blame.** A missed routine is gone the next day. For other tasks each
   person chooses: be asked what got in the way, or have the other asked.
 - **Morning medicine**: marked or not, and when. Never what or how much. Each
-  person decides what the other may see. Rows are deleted after a week.
+  person decides what the other may see. Anyone can tap a shared screen, so with
+  "never" it is not on one. Rows are deleted after a week (a backup of the
+  database keeps them for as long as it lasts).
 - **`/skaerm`**: a shared screen, such as the one on the fridge, paired with a
   code from a phone.
 - **`/mcp`**: lets the two of them ask Claude what is going on.
@@ -38,7 +40,8 @@ PostgreSQL through libpq's variables (`PGHOST`, `PGUSER`, `PGPASSWORD`,
 
 The webhook gets `{"person", "title", "message", "tag", "url"}`, where `person`
 is the key from the import. Messages leave the house on their way to the phones,
-so they never mention medicine.
+so what the app itself writes never mentions medicine, the tag included. Titles
+of tasks and names of absences are sent as they were typed.
 
 Run one replica: the messages are sent from the web process.
 
@@ -49,8 +52,9 @@ Run one replica: the messages are sent from the web process.
 is asking.
 
 It only reads. What it answers goes to Claude and so leaves the house, so
-`opgaver/claude.py` picks each field by hand: medicine is never in it. Asking
-does not count as opening the app.
+`opgaver/claude.py` picks each field by hand: the morning medicine is never in
+it. Titles, steps and notes are passed on as they were typed. Asking does not
+count as opening the app.
 
 ## Import
 
@@ -63,7 +67,7 @@ python -m opgaver import < house.json
 ```json
 {
   "people": [{"key": "a", "name": "A", "settings": {"messages": "one"}}, {"key": "b", "name": "B"}],
-  "away": {"b": [{"weekday": 2, "weeks": "even", "daypart": "aften", "label": "choir"}]},
+  "away": {"b": [{"weekday": 5, "weeks": "odd", "daypart": "formiddag", "label": "choir"}]},
   "tasks": [{
     "key": "wash", "title": "Vaske tøj", "category": "toej", "daypart": "altid",
     "rhythm": {"type": "interval", "days": 3, "start_in": 1},
@@ -78,7 +82,14 @@ python -m opgaver import < house.json
 
 The first time someone signs in, they pick which of the two they are. Whoever
 can sign in can do that, so limit the application to the two of them in the
-identity provider.
+identity provider. If someone picked the wrong one, make that person free again
+in the database: `UPDATE person SET subject = NULL WHERE key = 'a';`
+
+## Nothing about the household in here
+
+The repository is public. Names, tasks, habits and times belong in the import
+file, which is never committed. That goes for examples, defaults and tests too:
+make something up, and do not base it on the real ones.
 
 ## Tests
 

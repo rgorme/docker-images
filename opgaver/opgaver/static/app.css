@@ -123,6 +123,8 @@ input:not([type=checkbox]):not([type=radio]), select, textarea { width: 100%; mi
 input[type=time] { width: 124px; } input[type=number] { width: 104px; }
 form { display: grid; gap: 20px; }
 form section { gap: 16px; }
+details > summary { cursor: pointer; font-weight: 700; min-height: 44px; display: list-item; padding: 9px 0; }
+details > section { padding-top: 7px; }
 textarea { min-height: 96px; resize: vertical; }
 textarea.two { min-height: 76px; }
 .choice { display: flex; flex-wrap: wrap; gap: 8px; }

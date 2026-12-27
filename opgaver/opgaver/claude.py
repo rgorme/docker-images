@@ -82,7 +82,7 @@ def today(ctx: Context) -> dict:
             if o["status"] == "done":
                 return out | {"done_by": names.get(o["closed_by"]), "done_at": o["closed_at"]}
             return out | _effort(o["level"], o["minutes"]) | {"first_step": o["first_step"], "started": o["started"],
-                                                              "must_be_done_today": o["deadline"]}
+                                                              "must_be_done_today": o["deadline"] and not o["overdue"]}
 
         days = {me: t["mine"]} | t["others"]
         return {

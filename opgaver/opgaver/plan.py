@@ -59,10 +59,16 @@ def is_routine(r: dict) -> bool:
     return r["type"] == "interval" and r["days"] == 1
 
 
+def falls_on(r: dict, day: date) -> bool:
+    """Whether the day is one of the rhythm's own weekdays."""
+    return r["type"] == "weekdays" and day.weekday() in r["days"] and in_week(r["weeks"], day)
+
+
 def due_date(r: dict, today: date, created: date, last_due: date | None, last_closed: date | None) -> date | None:
     """The date a new occurrence is due, or None if none is due by today.
 
-    Only for a task without an open occurrence. last_* belong to its latest one.
+    Only for a task without an open occurrence. last_* belong to its latest one;
+    for weekdays, last_closed is only given when that one was done ahead of its day.
     """
     kind = r["type"]
     if kind == "weekdays":
@@ -71,7 +77,7 @@ def due_date(r: dict, today: date, created: date, last_due: date | None, last_cl
             day = today - timedelta(days=back)
             if day < created or (last_due and day <= last_due):
                 return None
-            if day.weekday() in r["days"] and in_week(r["weeks"], day):
+            if falls_on(r, day):
                 # Once a week and done a day or two early: that was it.
                 early = last_closed and len(r["days"]) == 1 and (day - last_closed).days <= 2
                 return None if early else day
@@ -84,7 +90,7 @@ def due_date(r: dict, today: date, created: date, last_due: date | None, last_cl
         return today if day <= today else None
     if kind == "once":
         day = date.fromisoformat(r["date"])
-        return day if day <= today and not last_due else None
+        return day if day <= today and not (last_due and day <= last_due) else None
     return None
 
 

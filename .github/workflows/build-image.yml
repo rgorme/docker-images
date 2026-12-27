@@ -48,8 +48,8 @@ jobs:
           elif [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE" 2>/dev/null; then
             selected="$all"
           else
-            # Markdown-only changes don't need a new image (or a VERSION bump).
-            changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" | { grep -v '\.md$' || true; } | cut -d/ -f1 | sort -u)
+            # Changes to Markdown or tests only don't need a new image (or a VERSION bump).
+            changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" | { grep -vE '\.md$|^[^/]+/tests/' || true; } | cut -d/ -f1 | sort -u)
             selected=$(comm -12 <(echo "$all" | sort) <(echo "$changed"))
           fi
           echo "images=$(echo "$selected" | jq -Rnc '[inputs | select(length > 0)]')" >> "$GITHUB_OUTPUT"

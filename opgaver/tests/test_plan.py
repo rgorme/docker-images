@@ -13,10 +13,10 @@ def d(day, month=1):
 
 
 def test_even_and_odd_follow_the_calendar_week():
-    assert plan.in_week("even", date(2026, 12, 23))      # week 52
-    assert not plan.in_week("even", date(2026, 12, 30))  # week 53
-    assert not plan.in_week("even", date(2027, 1, 6))    # week 1: two odd weeks in a row
-    assert plan.in_week("even", date(2027, 1, 13))       # week 2
+    assert plan.in_week("even", date(2026, 12, 21))      # week 52
+    assert not plan.in_week("even", date(2026, 12, 28))  # week 53
+    assert not plan.in_week("even", date(2027, 1, 4))    # week 1: two odd weeks in a row
+    assert plan.in_week("even", date(2027, 1, 11))       # week 2
 
 
 def test_weekday_tasks():

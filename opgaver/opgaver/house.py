@@ -15,9 +15,7 @@ DEFAULTS = {
     "messages": "one",
     "digest": "07:00",
     "quiet": [
-        {"days": [0, 1, 2, 3, 4], "from": "08:00", "to": "15:30"},
-        {"days": [0, 1, 2, 3, 4, 5, 6], "from": "18:00", "to": "19:30"},
-        {"days": [0, 1, 2, 3, 4, 5, 6], "from": "21:00", "to": "06:00"},
+        {"days": [0, 1, 2, 3, 4, 5, 6], "from": "22:00", "to": "07:00"},
     ],
     # What happens to a task that was not done: "ask" me, or "offer" it to the other.
     "missed": "ask",
@@ -95,7 +93,9 @@ class House:
         self.conn = conn
         self.now = (now or datetime.now(config.TZ)).astimezone(config.TZ)
         self.today = self.now.date()
+        self.midnight = datetime.combine(self.today, time(), config.TZ)
         self.people = {p["id"]: p for p in conn.execute("SELECT * FROM person ORDER BY id")}
+        self._relays = None
 
     # -- small helpers ------------------------------------------------------
 
@@ -167,16 +167,25 @@ class House:
                         task["id"], owner, cover, day, day)
 
     def schedule(self, task: dict) -> None:
-        last = self.one("SELECT status, due, first_due, closed_at FROM occurrence"
-                        " WHERE task_id = %s ORDER BY id DESC LIMIT 1", task["id"])
+        last = self._last(task["id"])
         if last and last["status"] == "open":
             return
+        day = self._due(task, last)
+        if day:
+            self.open(task, day)
+
+    def _last(self, tid: int, only: str = "") -> dict | None:
+        return self.one(f"SELECT status, first_due, closed_at FROM occurrence WHERE task_id = %s {only}"
+                        " ORDER BY id DESC LIMIT 1", tid)
+
+    def _due(self, task: dict, last: dict | None) -> date | None:
         closed = last["closed_at"].astimezone(config.TZ).date() if last and last["closed_at"] else None
         # Done late counts for the days it was late, too.
         covered = max(last["first_due"], closed or last["first_due"]) if last else None
-        day = plan.due_date(task["rhythm"], self.today, task["created_on"], covered, closed)
-        if day:
-            self.open(task, day)
+        # Only one added ahead of its day can stand for the next; one done late cannot.
+        if last and plan.falls_on(task["rhythm"], last["first_due"]):
+            closed = None
+        return plan.due_date(task["rhythm"], self.today, task["created_on"], covered, closed)
 
     def rollover(self) -> None:
         """Runs once per day, by whoever comes first."""
@@ -193,6 +202,10 @@ class House:
                                        " ORDER BY t.deadline DESC, o.first_due", self.today)):
             if plan.is_routine(o["rhythm"]):
                 self.conn.execute("UPDATE occurrence SET status = 'expired' WHERE id = %s", (o["id"],))
+                continue
+            # A stand-in has it for that day only.
+            if o["cover_for"] and not o["started_at"] and not self.away(o["cover_for"], self.today, o["daypart"]):
+                self.conn.execute("UPDATE occurrence SET owner_id = cover_for, cover_for = NULL WHERE id = %s", (o["id"],))
                 continue
             # Only what was in front of the person counts as not done, and
             # never on a day they said was a low one.
@@ -216,9 +229,11 @@ class House:
     # -- the day's three ----------------------------------------------------
 
     def _candidates(self, pid: int) -> list[dict]:
+        """Not what the other has been asked to take, unless it has a deadline:
+        that stays in sight until there is a yes."""
         rows = map(_effort, self.all(
             OCCURRENCE + " WHERE o.status = 'open' AND o.owner_id = %s AND o.due <= %s AND NOT o.ask"
-            " AND NOT EXISTS (SELECT 1 FROM offer f WHERE f.occurrence_id = o.id AND f.accepted IS NULL)"
+            " AND (t.deadline OR NOT EXISTS (SELECT 1 FROM offer f WHERE f.occurrence_id = o.id AND f.accepted IS NULL))"
             " AND NOT EXISTS (SELECT 1 FROM pick p WHERE p.occurrence_id = o.id AND p.person_id = %s AND p.day = %s)",
             pid, self.today, pid, self.today))
         out = []
@@ -230,6 +245,12 @@ class House:
 
     def pick(self, pid: int, oid: int) -> None:
         self.conn.execute("INSERT INTO pick VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (pid, self.today, oid))
+
+    def _pick_if_room(self, pid: int, oid: int) -> None:
+        waiting = self.one("SELECT count(*) AS n FROM pick p JOIN occurrence o ON o.id = p.occurrence_id"
+                           " WHERE p.person_id = %s AND p.day = %s AND o.status = 'open'", pid, self.today)["n"]
+        if waiting < plan.PICKS:
+            self.pick(pid, oid)
 
     def prepare(self) -> None:
         """Makes sure the day exists: occurrences, and the day's three for both."""
@@ -266,9 +287,20 @@ class House:
         o = self.occ(oid)
         self.conn.execute("UPDATE occurrence SET status = 'done', ask = false, closed_at = %s, closed_by = %s"
                           " WHERE id = %s", (self.now, pid, oid))
-        self.conn.execute("UPDATE offer SET accepted = false WHERE occurrence_id = %s AND accepted IS NULL", (oid,))
+        self._closed(o)
         for t in self._next_legs(o["task_id"]):
             self.open(t, self.today)
+
+    def _closed(self, o: dict) -> None:
+        """Done or skipped: nobody needs to answer for it any more."""
+        self._withdraw(o["id"])
+        if o["rhythm"]["type"] == "once" and o["rhythm"]["date"] > self.today.isoformat():
+            # Ahead of its date, which must not bring it back.
+            self.conn.execute("UPDATE task SET rhythm = jsonb_set(rhythm, '{date}', to_jsonb(%s::text)) WHERE id = %s",
+                              (self.today.isoformat(), o["task_id"]))
+
+    def _withdraw(self, oid: int) -> None:
+        self.conn.execute("UPDATE offer SET accepted = false WHERE occurrence_id = %s AND accepted IS NULL", (oid,))
 
     def _next_legs(self, tid: int) -> list[dict]:
         return [_effort(t) for t in self.all(
@@ -306,12 +338,10 @@ class House:
         if skip:
             self.conn.execute("UPDATE occurrence SET status = 'skipped', ask = false, reason = %s, closed_at = %s,"
                               " closed_by = %s WHERE id = %s", (reason, self.now, pid, oid))
+            self._closed(o)
         else:
             self.conn.execute("UPDATE occurrence SET ask = false, reason = %s WHERE id = %s", (reason, oid))
-            waiting = self.one("SELECT count(*) AS n FROM pick p JOIN occurrence o ON o.id = p.occurrence_id"
-                               " WHERE p.person_id = %s AND p.day = %s AND o.status = 'open'", pid, self.today)["n"]
-            if waiting < plan.PICKS:
-                self.pick(pid, oid)
+            self._pick_if_room(pid, oid)
 
     def later(self, pid: int, oid: int, days: int) -> None:
         o = self.occ(oid)
@@ -322,11 +352,13 @@ class House:
         self.conn.execute("UPDATE occurrence SET due = %s, ask = false WHERE id = %s",
                           (self.today + timedelta(days=days), oid))
         self.conn.execute("DELETE FROM pick WHERE occurrence_id = %s AND day = %s", (oid, self.today))
+        self._withdraw(oid)
 
     def skip(self, pid: int, oid: int) -> None:
-        self.occ(oid)
+        o = self.occ(oid)
         self.conn.execute("UPDATE occurrence SET status = 'skipped', ask = false, closed_at = %s, closed_by = %s"
                           " WHERE id = %s", (self.now, pid, oid))
+        self._closed(o)
 
     def add_to_today(self, pid: int, tid: int) -> None:
         """'I'll do this one today', from the list of all tasks."""
@@ -357,6 +389,7 @@ class House:
         self.conn.execute("INSERT INTO offer (task_id, occurrence_id, from_id, to_id, made_on)"
                           " VALUES (%s, %s, %s, %s, %s)", (o["task_id"], o["id"], pid, self.other(pid), self.today))
         self.conn.execute("DELETE FROM pick WHERE occurrence_id = %s AND day = %s", (o["id"], self.today))
+        self.conn.execute("UPDATE occurrence SET ask = false WHERE id = %s", (o["id"],))
 
     def reply(self, pid: int, offer_id: int, yes: bool) -> None:
         f = self.one("SELECT * FROM offer WHERE id = %s AND to_id = %s AND accepted IS NULL FOR UPDATE", offer_id, pid)
@@ -367,9 +400,20 @@ class House:
             if yes:
                 self.conn.execute("UPDATE task SET owner_id = %s, decided = true WHERE id = %s",
                                   (None if f["turns"] else pid, f["task_id"]))
+                if not f["turns"]:
+                    self._hand_over(f["task_id"], pid)
         elif yes:
             self.take(pid, f["occurrence_id"])
             self.pick(pid, f["occurrence_id"])
+        elif self.one("SELECT 1 FROM occurrence WHERE id = %s AND status = 'open' AND owner_id = %s AND due <= %s",
+                      f["occurrence_id"], f["from_id"], self.today):
+            self._pick_if_room(f["from_id"], f["occurrence_id"])  # back where it was
+
+    def _hand_over(self, tid: int, owner: int) -> None:
+        """Today stays as it is; from tomorrow the new owner has it."""
+        self.conn.execute("UPDATE occurrence o SET owner_id = %s, cover_for = NULL WHERE task_id = %s"
+                          " AND status = 'open' AND NOT EXISTS (SELECT 1 FROM pick p WHERE p.occurrence_id = o.id"
+                          " AND p.day = %s)", (owner, tid, self.today))
 
     def set_owner(self, pid: int, tid: int, owner: int | None, together: bool) -> str:
         """Taking a task over is free. Giving one away needs a yes, unless they
@@ -378,18 +422,15 @@ class House:
         if owner is not None and owner not in self.people:
             raise Invalid("Vælg en af jer.")
         gives = t["owner_id"] == pid and owner != pid or t["owner_id"] is None and owner not in (None, pid)
+        self.conn.execute("DELETE FROM offer WHERE task_id = %s AND occurrence_id IS NULL AND accepted IS NULL", (tid,))
         if gives and not together:
             other = self.other(pid)
-            self.conn.execute("DELETE FROM offer WHERE task_id = %s AND occurrence_id IS NULL AND accepted IS NULL", (tid,))
             self.conn.execute("INSERT INTO offer (task_id, turns, from_id, to_id, made_on) VALUES (%s, %s, %s, %s, %s)",
                               (tid, owner is None, pid, other, self.today))
             return "asked"
         self.conn.execute("UPDATE task SET owner_id = %s, decided = decided OR %s WHERE id = %s", (owner, together, tid))
         if owner is not None:
-            # Today stays as it is; from tomorrow the new owner has it.
-            self.conn.execute("UPDATE occurrence o SET owner_id = %s, cover_for = NULL WHERE task_id = %s"
-                              " AND status = 'open' AND NOT EXISTS (SELECT 1 FROM pick p WHERE p.occurrence_id = o.id"
-                              " AND p.day = %s)", (owner, tid, self.today))
+            self._hand_over(tid, owner)
         return "set"
 
     def thank(self, pid: int, oid: int) -> None:
@@ -427,16 +468,19 @@ class House:
     def show(self, o: dict, viewer: int | None = None) -> dict:
         me = viewer or o["owner_id"]
         level, minutes = o["effort"].get(me, (2, 15))
-        legs = self._next_legs(o["task_id"])
+        if self._relays is None:  # one query for the whole page
+            self._relays = {r["task"]: r["title"] for r in self.all(
+                "SELECT (rhythm->>'task')::int AS task, title FROM task WHERE active AND rhythm->>'type' = 'after'"
+                " ORDER BY id DESC")}
         return {
             "id": o["id"], "task_id": o["task_id"], "title": o["title"], "category": o["category"],
             "first_step": o["first_step"], "done_when": o["done_when"], "daypart": o["daypart"],
             "steps": [{"text": s, "done": i in o["steps_done"]} for i, s in enumerate(o["steps"])],
-            "deadline": o["deadline"], "level": level, "minutes": minutes, "owner": o["owner_id"],
+            "deadline": o["deadline"], "overdue": o["deadline"] and o["first_due"] < self.today, "level": level, "minutes": minutes, "owner": o["owner_id"],
             "cover_for": o["cover_for"], "status": o["status"], "started": o["started_at"] is not None,
             "routine": plan.is_routine(o["rhythm"]),
             "relay": o["rhythm"]["type"] == "after",
-            "next": legs[0]["title"] if legs else None,
+            "next": self._relays.get(o["task_id"]),
             "closed_by": o["closed_by"],
             "closed_at": o["closed_at"].astimezone(config.TZ).strftime("%H.%M") if o["closed_at"] else None,
         }
@@ -453,9 +497,9 @@ class House:
                 if o["routine"] or o["deadline"] or o["cover_for"] or o["rhythm"]["type"] == "after"]
         # Those already done stay in sight, so a wrong tap can be undone.
         also += [self.show(_effort(o), pid) for o in self.all(
-            OCCURRENCE + " WHERE o.status = 'done' AND o.owner_id = %s AND (o.closed_at AT TIME ZONE %s)::date = %s"
+            OCCURRENCE + " WHERE o.status = 'done' AND o.owner_id = %s AND o.closed_at >= %s"
             " AND NOT EXISTS (SELECT 1 FROM pick p WHERE p.occurrence_id = o.id AND p.day = %s)",
-            pid, config.TZ.key, self.today, self.today)]
+            pid, self.midnight, self.today)]
         also.sort(key=lambda o: (order[o["daypart"]], o["id"]))
         low = self.one("SELECT low FROM person_day WHERE person_id = %s AND day = %s", pid, self.today)
         return {"picks": picks, "also": also, "more": len(waiting) > 0, "low": bool(low and low["low"]),
@@ -463,11 +507,10 @@ class House:
                 "also_done": all(o["status"] == "done" for o in also)}
 
     def done_today(self) -> list[dict]:
-        rows = self.all(OCCURRENCE + " WHERE o.status = 'done' AND (o.closed_at AT TIME ZONE %s)::date = %s"
-                        " ORDER BY o.closed_at DESC", config.TZ.key, self.today)
+        rows = self.all(OCCURRENCE + " WHERE o.status = 'done' AND o.closed_at >= %s ORDER BY o.closed_at DESC", self.midnight)
         thanked = {r["occurrence_id"] for r in self.all(
             "SELECT occurrence_id FROM thanks JOIN occurrence o ON o.id = occurrence_id"
-            " WHERE (o.closed_at AT TIME ZONE %s)::date = %s", config.TZ.key, self.today)}
+            " WHERE o.status = 'done' AND o.closed_at >= %s", self.midnight)}
         return [self.show(_effort(o), o["closed_by"]) | {"thanked": o["id"] in thanked} for o in rows]
 
     def away_on(self, day: date) -> list[dict]:
@@ -477,7 +520,7 @@ class House:
 
     def calendar(self) -> dict:
         week = self.today.isocalendar().week
-        return {"date": self.today.isoformat(), "time": self.now.strftime("%H:%M"), "week": week,
+        return {"date": self.today.isoformat(), "tz": config.TZ.key, "time": self.now.strftime("%H:%M"), "week": week,
                 "even": week % 2 == 0, "weekday": self.today.weekday(), "away": self.away_on(self.today)}
 
     def house_done(self, days: dict) -> bool:
@@ -496,6 +539,8 @@ class House:
         asked = self.all("SELECT t.title FROM offer f JOIN task t ON t.id = f.task_id"
                          " WHERE f.from_id = %s AND f.accepted IS NULL AND t.active ORDER BY f.id", pid)
         others = [p for p in self.people if p != pid]
+        for p in others:
+            del days[p]["low"]  # nobody else's business
         return self.calendar() | {
             "me": pid, "mine": days[pid], "others": {p: days[p] for p in others},
             "ask": self.show(_effort(ask), pid) if ask else None, "offers": offers,
@@ -514,11 +559,12 @@ class House:
             s = settings_of(p)["medicine"]
             at = self.medicine_at(pid)
             medicine = None
-            if s["on"]:
-                if s["share"] == "never" or (at and s["share"] == "missing"):
+            if s["on"] and s["share"] != "never":
+                if at and s["share"] == "missing":
                     medicine = {"state": "private"}
                 else:
                     medicine = {"state": "marked", "at": at} if at else {"state": "open"}
+            del days[pid]["low"]
             people.append({"id": pid, "name": p["name"], "medicine": medicine} | days[pid])
         return self.calendar() | {"people": people, "house_done": self.house_done(days)}
 
@@ -528,8 +574,9 @@ class House:
         out = {c: {"category": c, "open": 0, "done": 0} for c in CATEGORIES}
         for r in self.all("SELECT t.category, count(*) FILTER (WHERE o.status = 'open' AND o.due <= %s) AS open,"
                           " count(*) FILTER (WHERE o.status = 'done' AND o.closed_at >= %s) AS done"
-                          " FROM occurrence o JOIN task t ON t.id = o.task_id GROUP BY 1",
-                          self.today, datetime.combine(self.monday(), time(), config.TZ)):
+                          " FROM occurrence o JOIN task t ON t.id = o.task_id"
+                          " WHERE o.status = 'open' OR (o.status = 'done' AND o.closed_at >= %s) GROUP BY 1",
+                          self.today, monday := datetime.combine(self.monday(), time(), config.TZ), monday):
             if r["category"] in out:
                 out[r["category"]] |= r
         return list(out.values())
@@ -572,8 +619,12 @@ class House:
         }
 
     def pause(self) -> bool:
-        """One of them has not opened the app for a week. Never says who."""
-        return any(p["last_seen"] and self.now - p["last_seen"] > timedelta(days=7) for p in self.people.values())
+        """One of them has not used the app for a week, nor got anything done on
+        the shared screen. Never says who."""
+        since = self.now - timedelta(days=7)
+        active = {r["closed_by"] for r in self.all(
+            "SELECT DISTINCT closed_by FROM occurrence WHERE status = 'done' AND closed_at >= %s", since)}
+        return any(p["last_seen"] and p["last_seen"] < since and pid not in active for pid, p in self.people.items())
 
     # -- tasks --------------------------------------------------------------
 
@@ -599,14 +650,30 @@ class House:
             tid = self.one("INSERT INTO task (title, category, tags, first_step, done_when, steps, daypart, rhythm,"
                            " deadline, owner_id, created_on) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
                            " RETURNING id", *values, pid, self.today)["id"]
+            self.schedule(self.task(tid))
+            new = self.one("SELECT id FROM occurrence WHERE task_id = %s AND owner_id = %s AND status = 'open'", tid, pid)
+            day = self.one("SELECT 1 FROM person_day WHERE person_id = %s AND day = %s AND picked", pid, self.today)
+            chosen = self.one("SELECT count(*) AS n FROM pick WHERE person_id = %s AND day = %s", pid, self.today)["n"]
+            if new and day and chosen < plan.PICKS and not plan.is_routine(rhythm):
+                self.pick(pid, new["id"])  # the day was already chosen, with room to spare
         else:
             old = self.task(tid)
             self.conn.execute("UPDATE task SET title = %s, category = %s, tags = %s, first_step = %s, done_when = %s,"
                               " steps = %s, daypart = %s, rhythm = %s, deadline = %s WHERE id = %s", (*values, tid))
             if old["steps"] != steps:
                 self.conn.execute("UPDATE occurrence SET steps_done = '{}' WHERE task_id = %s AND status = 'open'", (tid,))
-        self.schedule(self.task(tid))
+            if old["rhythm"] != rhythm:
+                self._new_rhythm(tid)
         return tid
+
+    def _new_rhythm(self, tid: int) -> None:
+        """The new rhythm counts from today. What is open but not due by it goes."""
+        self.conn.execute("UPDATE task SET created_on = %s WHERE id = %s", (self.today, tid))
+        task = self.task(tid)
+        if task["rhythm"]["type"] in ("weekdays", "interval", "once"):
+            self.conn.execute("DELETE FROM occurrence WHERE task_id = %s AND status = 'open' AND started_at IS NULL"
+                              " AND %s", (tid, self._due(task, self._last(tid, "AND status <> 'open'")) is None))
+        self.schedule(task)
 
     def _check_relay(self, before: int, tid: int | None) -> None:
         seen = {tid}
@@ -635,6 +702,7 @@ class House:
         self.conn.execute("UPDATE task SET active = false WHERE id = %s", (tid,))
         self.conn.execute("UPDATE occurrence SET status = 'skipped', ask = false, closed_at = %s"
                           " WHERE task_id = %s AND status = 'open'", (self.now, tid))
+        self.conn.execute("DELETE FROM offer WHERE task_id = %s AND accepted IS NULL", (tid,))
 
     def save_review(self, discussions, note) -> None:
         if discussions not in (None, 0, 1, 2):

@@ -59,15 +59,18 @@ export class Failed extends Error {
 }
 export async function api(path, body) {
   let r;
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 15000);
   try {
-    r = await fetch("/api/" + path, body === undefined ? {} : {
-      method: "POST", headers: { "content-type": "application/json", "x-opgaver": "1" }, body: JSON.stringify(body),
+    r = await fetch("/api/" + path, body === undefined ? { signal: stop.signal } : {
+      method: "POST", headers: { "content-type": "application/json", "x-opgaver": "1" }, body: JSON.stringify(body), signal: stop.signal,
     });
   } catch {
+    clearTimeout(timer);
     throw new Failed(0, "Ingen forbindelse. Er telefonen på hjemmets netværk?");
   }
   let data = {};
   try { data = await r.json(); } catch { /* an error page from the way in */ }
+  clearTimeout(timer);
   if (!r.ok) throw new Failed(r.status, data.error || "Noget gik galt. Prøv igen om lidt.");
   return data;
 }
@@ -82,6 +85,8 @@ export const DAYS = ["mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørda
 const MONTHS = ["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober", "november", "december"];
 export const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 export const dateText = (iso) => `${Number(iso.slice(8))}. ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
+/** The date right now where the house is, as YYYY-MM-DD. */
+export const dateIn = (tz) => new Intl.DateTimeFormat("sv-SE", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 export const list = (a) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " og " + a[a.length - 1]);
 
 export function rhythmText(r, titleOf) {

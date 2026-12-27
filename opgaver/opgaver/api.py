@@ -30,6 +30,19 @@ class Refused(Exception):
         self.status, self.message = status, message
 
 
+async def read(request: Request) -> dict:
+    """The body as a dict. Counted while it arrives, as a length need not be given."""
+    raw = b""
+    async for part in request.stream():
+        raw += part
+        if len(raw) > 65536:
+            raise Refused(413, "Det er for meget på én gang.")
+    body = json.loads(raw or b"{}")
+    if not isinstance(body, dict):
+        raise ValueError
+    return body
+
+
 def endpoint(handler, who: str):
     """Wraps handler(house, me, body, path) in a transaction. who: person, login or screen."""
 
@@ -60,11 +73,7 @@ def endpoint(handler, who: str):
                 # A form on another site cannot set this header.
                 if request.headers.get("x-opgaver") != "1":
                     raise Refused(403, "Siden er forældet. Genindlæs den.")
-                if int(request.headers.get("content-length") or 0) > 65536:
-                    raise Refused(413, "Det er for meget på én gang.")
-                body = json.loads(await request.body() or b"{}")
-                if not isinstance(body, dict):
-                    raise ValueError
+                body = await read(request)
             result = await run_in_threadpool(work, request, body)
         except Refused as e:
             return JSONResponse({"error": e.message}, e.status)
@@ -251,7 +260,8 @@ def screen_done(h: House, scr, body, path):
 def screen_medicine(h: House, scr, body, path):
     """A tap on a name: show, mark or undo. Marking twice keeps the first time."""
     pid = int(body["person"])
-    if pid not in h.people or not settings_of(h.people[pid])["medicine"]["on"]:
+    s = settings_of(h.people[pid])["medicine"] if pid in h.people else None
+    if not s or not s["on"] or s["share"] == "never":  # anyone can tap here, the other one too
         raise Invalid("Det er ikke slået til.")
     if body["action"] in ("mark", "undo"):
         h.mark_medicine(pid, body["action"] == "mark")

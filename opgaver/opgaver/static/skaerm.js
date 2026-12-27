@@ -1,9 +1,9 @@
 // The shared screen. Kept to older JavaScript than the phone pages, for the
 // fridge's browser.
-import { h, icon, api, DAYPARTS, DAYS, LEVELS, cap, dateText } from "./lib.js";
+import { h, icon, api, DAYPARTS, DAYS, LEVELS, cap, dateText, dateIn } from "./lib.js";
 
 const app = document.getElementById("app");
-let state = null, sheet = null, sheetTimer = 0, offline = false, busy = false;
+let state = null, sheet = null, sheetTimer = 0, offline = false, busy = false, asked = 0;
 
 function put(...kids) {
   while (app.firstChild) app.removeChild(app.firstChild);
@@ -12,20 +12,33 @@ function put(...kids) {
 function close() { sheet = null; clearTimeout(sheetTimer); draw(); }
 function open(what, seconds) { sheet = what; clearTimeout(sheetTimer); sheetTimer = setTimeout(close, seconds * 1000); }
 
+/** Whether it went through. */
 async function send(path, body) {
-  if (busy) return;
+  if (busy) return false;
   busy = true;
-  try { state = await api(path, body); offline = false; } catch (e) {
-    if (e.status === 401) { state = null; pair(); return; }
-    if (e.status === 0) offline = true;
+  asked++; // an answer already on its way is older than this one
+  let done = false;
+  try { state = await api(path, body); offline = false; done = true; } catch (e) {
+    if (e.status === 401) { state = null; pair(); return false; }
+    if (e.status === 0) lost();
     else await refresh();
   } finally { busy = false; }
   draw();
+  return done;
+}
+
+/** No connection. What is on the screen stays, but never into the next day. */
+function lost() {
+  offline = true;
+  if (state && state.date !== dateIn(state.tz)) {
+    state = null; sheet = null;
+    put(h("div", { class: "pair" }, h("h1", null, "Opgaver"), h("p", null, "Ingen forbindelse lige nu. Skærmen prøver selv igen.")));
+  }
 }
 
 async function medicine(p, action) {
-  await send("screen/medicine", { person: p.id, action });
-  if (state && state.shown) { open({ person: p.id, at: state.shown.at }, action === "undo" ? 8 : 15); draw(); }
+  // Without an answer about this very person, nothing is shown.
+  if (await send("screen/medicine", { person: p.id, action }) && state.shown && state.shown.person === p.id) { open({ person: p.id, at: state.shown.at }, action === "undo" ? 8 : 15); draw(); }
 }
 
 function med(p) {
@@ -42,7 +55,7 @@ function task(o) {
   const done = o.status === "done";
   return h("button", { class: `task l${o.level}${done ? " done" : ""}`, "aria-pressed": String(done), onclick: () => send("screen/occurrence/" + o.id, { done: !done }) },
     h("span", null, h("b", null, o.title), h("small", null, done ? "Gjort kl. " + o.closed_at
-      : [LEVELS[o.level], o.daypart !== "altid" && DAYPARTS[o.daypart].toLowerCase(), o.deadline && "skal nås i dag"].filter(Boolean).join(" · "))),
+      : [LEVELS[o.level], o.daypart !== "altid" && DAYPARTS[o.daypart].toLowerCase(), o.deadline && (o.overdue ? "fristen er gået" : "skal nås i dag")].filter(Boolean).join(" · "))),
     h("div", { class: "box" }, icon("check")));
 }
 
@@ -70,9 +83,14 @@ function draw() {
 }
 
 async function refresh() {
-  try { state = await api("screen"); offline = false; } catch (e) {
+  const mine = ++asked;
+  try {
+    const got = await api("screen");
+    if (mine !== asked) return;
+    state = got; offline = false;
+  } catch (e) {
     if (e.status === 401) { state = null; return pair(); }
-    offline = true;
+    lost();
   }
   draw();
 }
