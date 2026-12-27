@@ -1,0 +1,36 @@
+name: opgaver tests
+
+on:
+  pull_request:
+    paths:
+      - "opgaver/**"
+      - ".github/workflows/opgaver-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+    steps:
+      - uses: actions/checkout@v7
+      # The image itself, so the tests run on the same Python and packages.
+      - run: docker build -t opgaver opgaver
+      - run: docker run --rm --entrypoint python opgaver -c "import opgaver.api"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - run: pip install -r opgaver/requirements.txt -r opgaver/tests/requirements.txt
+      - run: python -m pytest
+        working-directory: opgaver

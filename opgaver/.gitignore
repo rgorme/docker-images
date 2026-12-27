@@ -1,0 +1,4 @@
+# The household belongs in the database, never in this public repository.
+# There is no JSON of the app's own, so none is let in.
+*.json
+__pycache__/

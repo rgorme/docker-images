@@ -1,0 +1,35 @@
+/* The fridge has an older browser: plain CSS only. Made for 721 x 1229, and
+   for a smaller frame inside a dashboard. */
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: #e9f1f1; color: #10282b; font: 19px/1.4 system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
+h1, h2, h3, p { margin: 0; line-height: 1.2; }
+h1 { font-size: 30px; } h2 { font-size: 26px; } h3 { font-size: 20px; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; text-align: left; }
+:focus-visible { outline: 3px solid #e0387a; }
+.icon { width: 30px; height: 30px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+header { background: #0f5257; color: #fff; padding: 18px 20px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; }
+header p { opacity: .9; }
+.away { background: #fff; margin: 14px 14px 0; border-radius: 14px; padding: 12px 16px; }
+.people { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 14px; align-items: start; }
+.person { display: grid; gap: 10px; }
+.med { border-radius: 16px; padding: 14px 16px; min-height: 92px; display: flex; align-items: center; gap: 14px; width: 100%; background: #f6cb3c; }
+.med.marked { background: #cdeeda; } .med.private { background: #fff; min-height: 64px; }
+.med b { display: block; font-size: 21px; }
+.task { background: #fff; border-radius: 16px; display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; min-height: 78px; border-left: 12px solid #ccc; }
+.task span { flex: 1; }
+.l1 { border-left-color: #58bd82; } .l2 { border-left-color: #f6cb3c; } .l3 { border-left-color: #ee6a55; }
+.task small { display: block; color: #4a6164; font-size: 16px; }
+.box { width: 46px; height: 46px; border-radius: 50%; border: 3px solid #10282b40; display: grid; place-items: center; flex: none; }
+.box .icon { opacity: .3; }
+.done { background: #dff3e7; } .done .box { background: #58bd82; border-color: #58bd82; } .done .box .icon { opacity: 1; }
+.done b { font-weight: 500; }
+.also { font-size: 17px; font-weight: 700; color: #4a6164; padding-top: 6px; }
+.finish { background: #0f5257; color: #fff; margin: 0 14px 14px; border-radius: 16px; padding: 20px; text-align: center; }
+.empty { background: #fff; border-radius: 16px; padding: 16px; }
+.over { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #10282bcc; display: grid; place-items: center; padding: 20px; }
+.over > div { background: #fff; border-radius: 22px; padding: 26px; width: 100%; max-width: 480px; display: grid; gap: 16px; text-align: center; }
+.btn { background: #0f5257; color: #fff; border-radius: 16px; min-height: 66px; padding: 10px 20px; font-weight: 700; text-align: center; }
+.btn.quiet { background: #e9f1f1; color: #10282b; }
+.pair { min-height: 100vh; display: grid; align-content: center; justify-items: center; gap: 16px; padding: 30px; text-align: center; }
+.code { font-size: 76px; font-weight: 700; letter-spacing: 6px; }
+.offline { background: #10282b; color: #fff; padding: 8px 20px; font-size: 16px; }
