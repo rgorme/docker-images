@@ -140,17 +140,24 @@ def load(tasks: list[dict], people: list[int]) -> dict[int, dict]:
     return out
 
 
-def suggest(tasks: list[dict], people: list[int], count: int = 3) -> list[dict]:
+def always_points(level: int, hours: float | None) -> float:
+    """What something constant weighs in a week, on the same scale as the tasks:
+    every day counts as a daily task of that colour, and four hours as one task."""
+    return level * (7 if hours is None else float(hours) / 4)
+
+
+def suggest(tasks: list[dict], people: list[int], count: int = 3, always: dict[int, float] | None = None) -> list[dict]:
     """Tasks to hand over so the week gets more even, best first.
 
     Only from the one with more to the one with less, and never a task that is
-    harder for the one who would get it.
+    harder for the one who would get it. `always` is the points each carries
+    besides the tasks.
     """
     if len(people) != 2:
         return []
-    now = load(tasks, people)
-    a, b = sorted(people, key=lambda p: -now[p]["points"])
-    gap = now[a]["points"] - now[b]["points"]
+    now = {p: v["points"] + (always or {}).get(p, 0) for p, v in load(tasks, people).items()}
+    a, b = sorted(people, key=lambda p: -now[p])
+    gap = now[a] - now[b]
     by_id = {t["id"]: t for t in tasks}
     out = []
     for t in tasks:

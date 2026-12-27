@@ -121,6 +121,8 @@ def act(h: House, pid, body, path):
         h.complete(pid, oid)
     elif action == "reopen":
         h.reopen(oid)
+    elif action == "time":
+        h.done_at(oid, bool(body["yesterday"]), body["at"])
     elif action == "start":
         h.start(oid)
     elif action == "step":
@@ -205,18 +207,18 @@ def add_to_today(h: House, pid, body, path):
 
 
 def week(h: House, pid, body, path):
-    return h.week()
+    return h.week() | {"always": h.always(pid)}
 
 
 def review(h: House, pid, body, path):
     h.save_review(body.get("discussions"), body.get("note"))
-    return h.week()
+    return week(h, pid, body, path)
 
 
 # -- settings ----------------------------------------------------------------
 
 def settings(h: House, pid, body, path):
-    return {"settings": settings_of(h.people[pid]),
+    return {"settings": settings_of(h.people[pid]), "always": h.always(pid)[pid],
             "away": h.all("SELECT weekday, weeks, daypart, label FROM away WHERE person_id = %s ORDER BY id", pid),
             "screens": h.all("SELECT id, name, to_char(last_seen, 'DD.MM.YYYY') AS last_seen FROM screen WHERE approved"
                              " ORDER BY id"),
@@ -229,6 +231,20 @@ def save_settings(h: House, pid, body, path):
     new = check_settings(body.get("settings", {}), settings_of(h.people[pid]))
     h.conn.execute("UPDATE person SET settings = %s WHERE id = %s", (Jsonb(new), pid))
     return settings(House(h.conn), pid, body, path)
+
+
+def always(h: House, pid, body, path):
+    return {"always": h.always(pid)[pid]}
+
+
+def save_always(h: House, pid, body, path):
+    h.save_always(pid, body, path.get("id"))
+    return always(h, pid, body, path)
+
+
+def remove_always(h: House, pid, body, path):
+    h.remove_always(pid, path["id"])
+    return always(h, pid, body, path)
 
 
 def approve_screen(h: House, pid, body, path):
@@ -433,6 +449,9 @@ app = Headers(Starlette(lifespan=lifespan, routes=[
     *route("/api/tasks/{id:int}/today", post=add_to_today),
     *route("/api/week", get=week, post=review),
     *route("/api/settings", get=settings, post=save_settings),
+    *route("/api/always", get=always, post=save_always),
+    *route("/api/always/{id:int}", post=save_always),
+    *route("/api/always/{id:int}/remove", post=remove_always),
     *route("/api/screens", post=approve_screen),
     *route("/api/screens/{id:int}/remove", post=remove_screen),
     Route("/api/screen/pair", pair, methods=["POST"]),

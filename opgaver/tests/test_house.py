@@ -468,3 +468,64 @@ def test_the_message_says_what_is_asked(world):
     world.house.set_owner(world.a, tid, world.b, False)
     assert [m["message"] for m in messages.due_messages(world.house) if m["kind"].startswith("offer")] == [
         "Vil du have den fast: t?"]
+
+
+def test_when_it_was_done_can_be_changed(world):
+    world.task("t", every(3))
+    world.house.prepare()
+    oid = world.occ("t")["id"]
+    h = world.at("2027-01-04 14:00")
+    with pytest.raises(Invalid):
+        h.done_at(oid, False, "13:00")  # not done yet
+    h.complete(world.a, oid)
+    h.done_at(oid, False, "09:15")
+    assert h.today_for(world.a)["done"][0]["closed_at"] == "09.15"
+    for wrong in ("14:01", "x", None):
+        with pytest.raises(Invalid):
+            h.done_at(oid, False, wrong)
+    h.done_at(oid, True, "20:30")
+    day = h.today_for(world.b)
+    assert not day["done"] and day["yesterday"][0]["closed_at"] == "20.30"
+    assert world.at("2027-01-05 08:00").today_for(world.a)["yesterday"] == []
+    with pytest.raises(Invalid):
+        world.house.done_at(oid, False, "07:00")  # too long ago
+    assert world.titles(world.a) == []
+    world.at("2027-01-06 08:00")  # three days after it was done, not after the tick
+    assert world.titles(world.a) == ["t"]
+
+
+def test_ticked_after_midnight(world):
+    world.task("aftensmad", DAILY)
+    world.house.prepare()
+    h = world.at("2027-01-05 00:20")
+    h.prepare()
+    oid = world.occ("aftensmad")["id"]
+    h.complete(world.a, oid)
+    h.done_at(oid, True, "18:00")
+    assert world.occ("aftensmad")["id"] != oid  # today still has its own
+    h.done_at(oid, False, "00:10")
+    assert world.occ("aftensmad") is None
+    h.done_at(oid, True, "18:00")
+    world.house.start(world.occ("aftensmad")["id"])
+    h.done_at(oid, False, "00:10")
+    assert world.occ("aftensmad")  # begun: it stays
+
+
+def test_what_one_always_carries(world):
+    world.task("t", WEEKLY, level=(2, 2))
+    h = world.house
+    h.save_always(world.a, {"label": "kor", "level": 2, "hours": 10, "shared": True})
+    h.save_always(world.a, {"label": "hemmeligt", "level": 1, "hours": None})
+    mine, seen = h.always(world.a)[world.a], h.always(world.b)[world.a]
+    assert [x["points"] for x in mine] == [5, 7] == [x["points"] for x in seen]
+    assert [x["label"] for x in mine] == ["kor", "hemmeligt"] and seen[1] == {"label": None, "points": 7}
+    with pytest.raises(Invalid):
+        h.save_always(world.b, {"label": "x", "level": 1, "hours": 1}, mine[0]["id"])  # not theirs
+    h.remove_always(world.b, mine[0]["id"])
+    h.save_always(world.a, {"label": "kor", "level": 3, "hours": 4, "shared": False}, mine[0]["id"])
+    assert h.always(world.b)[world.a][0] == {"label": None, "points": 3}
+    for wrong in ({"label": " "}, {"level": 4}, {"hours": 0}, {"hours": 101}, {"hours": "x"}, {"hours": float("nan")}):
+        with pytest.raises(Invalid):
+            h.save_always(world.a, {"label": "x", "level": 1, "hours": 1} | wrong)
+    h.remove_always(world.a, mine[0]["id"])
+    assert len(h.always(world.a)[world.a]) == 1

@@ -96,6 +96,13 @@ def test_suggest_never_makes_it_harder():
     assert all(s["to"] == 1 for s in found)
 
 
+def test_suggest_counts_what_one_always_carries():
+    tasks = [task(1, 1, (2, 2))]
+    assert plan.suggest([*tasks, task(2, 2, (2, 2))], [1, 2]) == []
+    found = plan.suggest([*tasks, task(2, 2, (2, 2))], [1, 2], always={1: plan.always_points(2, 40)})
+    assert [(s["task_id"], s["to"]) for s in found] == [(1, 2)]
+
+
 def test_quiet_hours_cross_midnight():
     w = [{"days": [4], "from": "21:00", "to": "06:00"}]
     assert plan.is_quiet(w, 4, time(23)) and plan.is_quiet(w, 5, time(5, 59))

@@ -94,6 +94,7 @@ class House:
         self.now = (now or datetime.now(config.TZ)).astimezone(config.TZ)
         self.today = self.now.date()
         self.midnight = datetime.combine(self.today, time(), config.TZ)
+        self.midnight_before = datetime.combine(self.today - timedelta(days=1), time(), config.TZ)
         self.people = {p["id"]: p for p in conn.execute("SELECT * FROM person ORDER BY id")}
         self._relays = None
 
@@ -318,6 +319,31 @@ class House:
         self.conn.execute("DELETE FROM thanks WHERE occurrence_id = %s", (oid,))
         self.conn.execute("UPDATE occurrence SET status = 'open', closed_at = NULL, closed_by = NULL WHERE id = %s", (oid,))
 
+    def done_at(self, oid: int, yesterday: bool, clock: str) -> None:
+        """When it was really done: today or yesterday, as far back as the page shows."""
+        o = self.occ(oid, "done")
+        if o["closed_at"] < self.midnight_before:
+            raise Invalid("Den er fra en tidligere dag og kan ikke ændres.")
+        try:
+            at = time.fromisoformat(clock)
+        except (TypeError, ValueError):
+            raise Invalid("Skriv et klokkeslæt.") from None
+        day = self.today - timedelta(days=int(yesterday))
+        closed = datetime.combine(day, at.replace(tzinfo=None), config.TZ)
+        if closed > self.now:
+            raise Invalid("Det tidspunkt er ikke kommet endnu.")
+        self.conn.execute("UPDATE occurrence SET closed_at = %s, first_due = least(first_due, %s) WHERE id = %s",
+                          (closed, day, oid))  # ticked after midnight, it was the day before's
+        task = self.one(TASK + " WHERE t.id = %s AND t.active", o["task_id"])
+        if task and day != o["closed_at"].astimezone(config.TZ).date():
+            # The next one is counted from this day. What nobody has chosen goes if it is no longer due.
+            if self._due(task, self._last(task["id"], "AND status <> 'open'")) is None:
+                self.conn.execute("DELETE FROM occurrence o WHERE task_id = %s AND status = 'open' AND first_due = %s"
+                                  " AND started_at IS NULL AND steps_done = '{}' AND %s"
+                                  " AND NOT EXISTS (SELECT 1 FROM pick p WHERE p.occurrence_id = o.id)",
+                                  (task["id"], self.today, task["rhythm"]["type"] in ("interval", "weekdays")))
+            self.schedule(_effort(task))
+
     def start(self, oid: int) -> None:
         self.occ(oid)
         self.conn.execute("UPDATE occurrence SET started_at = coalesce(started_at, %s) WHERE id = %s", (self.now, oid))
@@ -506,11 +532,12 @@ class House:
                 "all_done": all(p["status"] == "done" for p in picks),
                 "also_done": all(o["status"] == "done" for o in also)}
 
-    def done_today(self) -> list[dict]:
-        rows = self.all(OCCURRENCE + " WHERE o.status = 'done' AND o.closed_at >= %s ORDER BY o.closed_at DESC", self.midnight)
+    def done_between(self, start: datetime, end: datetime) -> list[dict]:
+        rows = self.all(OCCURRENCE + " WHERE o.status = 'done' AND o.closed_at >= %s AND o.closed_at < %s"
+                                     " ORDER BY o.closed_at DESC, o.id DESC", start, end)
         thanked = {r["occurrence_id"] for r in self.all(
             "SELECT occurrence_id FROM thanks JOIN occurrence o ON o.id = occurrence_id"
-            " WHERE o.status = 'done' AND o.closed_at >= %s", self.midnight)}
+            " WHERE o.status = 'done' AND o.closed_at >= %s AND o.closed_at < %s", start, end)}
         return [self.show(_effort(o), o["closed_by"]) | {"thanked": o["id"] in thanked} for o in rows]
 
     def away_on(self, day: date) -> list[dict]:
@@ -544,7 +571,8 @@ class House:
         return self.calendar() | {
             "me": pid, "mine": days[pid], "others": {p: days[p] for p in others},
             "ask": self.show(_effort(ask), pid) if ask else None, "offers": offers,
-            "asked": [a["title"] for a in asked], "done": self.done_today(),
+            "asked": [a["title"] for a in asked], "done": self.done_between(self.midnight, self.midnight + timedelta(days=1)),
+            "yesterday": self.done_between(self.midnight_before, self.midnight),
             "house_done": self.house_done(days),
             "medicine": {"on": s["medicine"]["on"], "at": self.medicine_at(pid)},
             "medicine_others": {p: m for p in others if (m := self.medicine_seen_by_other(p))},
@@ -591,6 +619,48 @@ class House:
         return [{"day": (d := monday + timedelta(days=i)).isoformat(), "done": rows.get(d, 0),
                  "today": d == self.today} for i in range(7)]
 
+    # -- what each always carries -------------------------------------------
+
+    def always(self, viewer: int) -> dict[int, list[dict]]:
+        """Per person, with the names the viewer may see."""
+        out = {p: [] for p in self.people}
+        for a in self.all("SELECT * FROM always ORDER BY id"):
+            row = {"label": None, "points": plan.always_points(a["level"], a["hours"])}
+            if a["shared"] or a["person_id"] == viewer:
+                row |= {"id": a["id"], "label": a["label"], "level": a["level"], "shared": a["shared"],
+                        "hours": None if a["hours"] is None else float(a["hours"])}
+            out[a["person_id"]].append(row)
+        return out
+
+    def always_total(self) -> dict[int, float]:
+        out = {p: 0.0 for p in self.people}
+        for a in self.all("SELECT person_id, level, hours FROM always"):
+            out[a["person_id"]] += plan.always_points(a["level"], a["hours"])
+        return out
+
+    def save_always(self, pid: int, data: dict, aid: int | None = None) -> None:
+        try:
+            label, level = str(data["label"]).strip()[:60], int(data["level"])
+            hours = None if data.get("hours") is None else round(float(data["hours"]), 1)
+        except (KeyError, TypeError, ValueError):
+            raise Invalid("Udfyld navn, farve og timer.") from None
+        if not label:
+            raise Invalid("Giv det et navn.")
+        if level not in (1, 2, 3) or hours is not None and not 0.5 <= hours <= 100:
+            raise Invalid("Vælg en farve og mellem en halv og 100 timer om ugen.")
+        values = (label, level, hours, bool(data.get("shared")))
+        if aid is None:
+            if self.one("SELECT count(*) AS n FROM always WHERE person_id = %s", pid)["n"] >= 20:
+                raise Invalid("Der er ikke plads til flere. Fjern en først.")
+            self.conn.execute("INSERT INTO always (label, level, hours, shared, person_id) VALUES (%s, %s, %s, %s, %s)",
+                              (*values, pid))
+        elif not self.one("UPDATE always SET label = %s, level = %s, hours = %s, shared = %s"
+                          " WHERE id = %s AND person_id = %s RETURNING id", *values, aid, pid):
+            raise Invalid("Den findes ikke længere.")
+
+    def remove_always(self, pid: int, aid: int) -> None:
+        self.conn.execute("DELETE FROM always WHERE id = %s AND person_id = %s", (aid, pid))
+
     def week(self) -> dict:
         self.prepare()
         tasks, people = self.tasks(), list(self.people)
@@ -609,7 +679,7 @@ class House:
         return self.calendar() | {
             "load": plan.load(tasks, people), "done": done,
             "undecided": [t["id"] for t in tasks if not t["decided"]],
-            "suggestions": plan.suggest(tasks, people),
+            "suggestions": plan.suggest(tasks, people, always=self.always_total()),
             "ahead": {"week": ahead.isocalendar().week, "even": ahead.isocalendar().week % 2 == 0,
                       "away": [a for i in range(7) for a in self.away_on(ahead + timedelta(days=i))]},
             "review": review or {"discussions": None, "note": ""},

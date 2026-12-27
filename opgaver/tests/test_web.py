@@ -167,6 +167,28 @@ def test_every_page_answers(both):
         assert a.post(f"/api/occurrence/{oid}/{action}", json=body).status_code == 200, action
 
 
+def test_only_the_owner_sees_a_private_name(both):
+    a, b = both
+    secret = a.post("/api/always", json={"label": "hemmeligt", "level": 2, "hours": None}).json()["always"][0]
+    assert "hemmeligt" in a.get("/api/week").text and "hemmeligt" in a.get("/api/settings").text
+    for path in ("/api/week", "/api/settings", "/api/today", "/api/always"):
+        assert "hemmeligt" not in b.get(path).text, path
+    assert b.post(f"/api/always/{secret['id']}", json={"label": "x", "level": 1, "hours": 1}).status_code == 409
+    assert b.post(f"/api/always/{secret['id']}/remove", json={}).json() == {"always": []}
+    assert a.post(f"/api/always/{secret['id']}/remove", json={}).json() == {"always": []}
+
+
+def test_changing_when_it_was_done(both):
+    a = both[0]
+    a.post("/api/tasks", json={"title": "t", "category": "orden", "daypart": "altid", "rhythm": {"type": "interval", "days": 7}})
+    oid = a.get("/api/today").json()["mine"]["picks"][0]["id"]
+    a.post(f"/api/occurrence/{oid}/done", json={})
+    day = a.post(f"/api/occurrence/{oid}/time", json={"yesterday": True, "at": "20:15"}).json()
+    assert day["yesterday"][0]["closed_at"] == "20.15" and not day["done"]
+    assert a.post(f"/api/occurrence/{oid}/time", json={"yesterday": False, "at": "later"}).status_code == 409
+    assert a.post(f"/api/occurrence/{oid}/time", json={"at": "08:00"}).status_code == 400
+
+
 def test_pairing_a_screen(both):
     a, screen = both[0], browser()
     code = screen.post("/api/screen/pair").json()["code"]
@@ -262,6 +284,7 @@ def test_claude_sees_the_house_but_no_medicine(both, mcp):
         c.post("/api/settings", json={"settings": {"medicine": {"on": True, "share": "always"}}})
         c.post("/api/medicine", json={"marked": True})
     b.post("/api/today/low", json={"low": True})
+    b.post("/api/always", json={"label": "carried", "level": 3, "hours": None, "shared": True})
     b.post("/api/settings", json={"away": [{"weekday": d, "weeks": "all", "daypart": "aften", "label": "kor"} for d in range(7)]})
     first = a.post("/api/tasks", json={"title": "vaske", "category": "toej", "daypart": "altid", "tags": ["maskine"],
                                        "rhythm": {"type": "interval", "days": 7}, "level": 1, "minutes": 5}).json()["id"]
@@ -282,7 +305,7 @@ def test_claude_sees_the_house_but_no_medicine(both, mcp):
     assert [t["title"] for t in mcp("tasks", {"search": "MASKINE"})["tasks"]] == ["vaske"]
     for answer in (day, week, tasks):
         text = json.dumps(answer).lower()
-        assert "medic" not in text and '"low"' not in text and "marked" not in text
+        assert "medic" not in text and "carried" not in text and '"low"' not in text and "marked" not in text
 
 
 def test_asking_claude_does_not_count_as_opening_the_app(mcp, database):
