@@ -6,6 +6,7 @@ in a recipes/ subfolder. Run as a script to check a folder against its glossary:
     python recipes.py unmapped /recipes   # unmapped names with counts, as YAML
 """
 
+import json
 import re
 import sys
 from collections import Counter
@@ -15,6 +16,13 @@ from pathlib import Path
 import yaml
 
 GLOSSARY = "ingredients.yaml"
+# CookBook's own list, [{"id": 1, "name": "...", "photo": "..."}]: the exports
+# leave the id out, and it is what a link needs.
+COOKBOOK = "cookbook.json"
+# The page in the web app, and the same recipe in the app on an iPhone or iPad.
+# Safari there does not hand the web address over to the app.
+LINK = "https://app.cookbookmanager.com/recipe/{id}"
+APP_LINK = "comappcookbook://recipe/{id}"
 
 UNITS = {
     "g", "gram", "gr", "grams", "kg", "mg", "ml", "milliliter", "cl", "dl", "deciliter",
@@ -61,6 +69,9 @@ class Recipe:
     minutes: int | None
     servings: str | None
     source: str | None
+    photo: str = ""  # file name
+    link: str | None = None  # opens it in CookBook on the web
+    app_link: str | None = None  # and in the app
     ingredients: list[Ingredient] = field(default_factory=list)
     sections: list[tuple[str | None, list[Ingredient]]] = field(default_factory=list)
     directions: list[str] = field(default_factory=list)
@@ -118,6 +129,24 @@ def _is_header(item) -> str | None:
     return None
 
 
+def _file(url) -> str:
+    return str(url or "").split("?")[0].rsplit("/", 1)[-1]
+
+
+def add_links(recipes: list[Recipe], folder: Path) -> None:
+    """By photo, which is a file of the recipe's own, or else by name if only one has it."""
+    path = folder / COOKBOOK
+    known = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    photos = {_file(k.get("photo")): k["id"] for k in known}
+    taken = Counter(k["name"].strip() for k in known)
+    names = {k["name"].strip(): k["id"] for k in known if taken[k["name"].strip()] == 1}
+    for r in recipes:
+        found = photos.get(r.photo) if r.photo else None
+        found = found or names.get(r.name.strip())
+        if found:
+            r.link, r.app_link = LINK.format(id=int(found)), APP_LINK.format(id=int(found))
+
+
 def load_recipe(path: Path) -> Recipe:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     rid = path.stem.rsplit("_", 1)[-1]
@@ -130,6 +159,7 @@ def load_recipe(path: Path) -> Recipe:
         minutes=_minutes(data.get("prep_time"), data.get("cook_time"), data.get("other_time")),
         servings=data.get("servings"),
         source=data.get("source"),
+        photo=_file(data.get("image")),
         directions=[str(d) for d in data.get("directions") or [] if str(d).strip()],
     )
     section: tuple[str | None, list[Ingredient]] = (None, [])
@@ -176,6 +206,7 @@ def load_all(folder: Path) -> list[Recipe]:
     for r in recipes:
         for ing in r.ingredients:
             ing.canonical = lookup.get(ing.name)
+    add_links(recipes, folder)
     return recipes
 
 
@@ -194,6 +225,8 @@ def main(argv: list[str]) -> int:
         yaml.safe_dump(dict(missing.most_common()), sys.stdout, allow_unicode=True, sort_keys=False)
         return 0
     lines = sum(len(r.ingredients) for r in recipes)
+    if (folder / COOKBOOK).exists():
+        print("without a CookBook link:", ", ".join(r.name for r in recipes if not r.link) or "none")
     print(f"{len(recipes)} recipes, {lines} ingredient lines, {len(missing)} unmapped names")
     for name, n in missing.most_common():
         where = [r.name for r in recipes if any(i.name == name for i in r.ingredients)]

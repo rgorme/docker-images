@@ -54,6 +54,7 @@ def _summary(r: Recipe) -> dict:
     return {
         "id": r.id, "name": r.name, "minutes": r.minutes, "tags": r.tags,
         "favorite": r.favorite, "cook_count": r.cook_count, "ingredients": _ingredients(r),
+        "link": r.link, "app_link": r.app_link,
     }
 
 
