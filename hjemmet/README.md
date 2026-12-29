@@ -13,6 +13,9 @@ it. In Danish, made for a phone.
   at home. If the plan changes an amount, the mark no longer counts. It does not
   order anything.
 
+Tapping a dinner opens the recipe in the recipe manager, when recipe-api has a link
+to it, and otherwise shows it here.
+
 Recipes, amounts and prices come from [recipe-api](../recipe-api) over MCP; this
 app only stores the plan. Nothing about a household is in this repository.
 

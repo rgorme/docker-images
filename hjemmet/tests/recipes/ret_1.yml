@@ -1,6 +1,7 @@
 name: Prøvesuppe
 tags: [aftensmad]
 favorite: yes
+image: https://media.example.com/1/suppe.jpg
 servings: 4 personer
 cook_time: PT20M
 ingredients:

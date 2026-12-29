@@ -2,3 +2,6 @@
 # There is no JSON of the app's own, so none is let in.
 *.json
 __pycache__/
+
+# Made up for the tests.
+!tests/recipes/*.json

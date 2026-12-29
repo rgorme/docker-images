@@ -21,7 +21,7 @@ class Unavailable(Exception):
 
 def call(tool: str, **arguments):
     try:
-        r = httpx.post(config.RECIPES_URL, timeout=10, headers={"accept": "application/json, text/event-stream"}, json={
+        r = httpx.post(config.RECIPES_URL, timeout=httpx.Timeout(10, connect=3), headers={"accept": "application/json, text/event-stream"}, json={
             "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}})
         result = r.raise_for_status().json()["result"]
         if result.get("isError"):
@@ -69,3 +69,14 @@ def of(dinner: dict | None) -> dict | None:
     if not dinner or not dinner["recipe"]:
         return None
     return find(dinner["recipe"]) or next((r for r in everything() if r["name"] == dinner["title"]), None)
+
+
+def with_link(dinner: dict | None) -> dict | None:
+    """The dinner with a link that opens the recipe in the recipe manager, when there is one."""
+    if not dinner:
+        return None
+    try:
+        found = of(dinner)
+    except Unavailable:
+        found = None
+    return dinner | {"recipe": found["id"] if found else dinner["recipe"], "link": found and found.get("link")}

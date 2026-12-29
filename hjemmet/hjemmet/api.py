@@ -83,12 +83,17 @@ def endpoint(handler):
 # -- dinners -----------------------------------------------------------------
 
 def today(h: Home, body, path):
-    return {"date": h.today, "dinner": h.dinner(h.today), "tomorrow": h.dinner(h.today + timedelta(days=1)),
+    return {"date": h.today, "dinner": recipes.with_link(h.dinner(h.today)),
+            "tomorrow": h.dinner(h.today + timedelta(days=1)),
             "monday": h.coming_monday(), "opgaver": config.OPGAVER_URL}
 
 
+def shown(week: dict) -> dict:
+    return week | {"days": [d | {"dinner": recipes.with_link(d["dinner"])} for d in week["days"]]}
+
+
 def week(h: Home, body, path):
-    return h.week(path.get("monday") or h.coming_monday())
+    return shown(h.week(path.get("monday") or h.coming_monday()))
 
 
 def fill(h: Home, body, path):
@@ -98,12 +103,12 @@ def fill(h: Home, body, path):
 
 def set_day(h: Home, body, path):
     h.set_dinner(path["day"], body.get("recipe"), body.get("title"))
-    return h.week(monday_of(path["day"]))
+    return shown(h.week(monday_of(path["day"])))
 
 
 def swap_day(h: Home, body, path):
     h.swap(path["day"])
-    return h.week(monday_of(path["day"]))
+    return shown(h.week(monday_of(path["day"])))
 
 
 # -- recipes -----------------------------------------------------------------
@@ -111,7 +116,7 @@ def swap_day(h: Home, body, path):
 def all_recipes(h: Home, body, path):
     s = h.settings()
     return {"recipes": [{k: r[k] for k in ("id", "name", "minutes", "tags", "favorite")}
-                        | {"avoid": h.avoided(r, s)} for r in recipes.everything()]}
+                        | {"avoid": h.avoided(r, s), "link": r.get("link")} for r in recipes.everything()]}
 
 
 def recipe(h: Home, body, path):

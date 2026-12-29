@@ -65,6 +65,9 @@ function draw(route, title, sub, ...parts) {
 }
 
 const minutes = (d) => (d.minutes ? `${d.minutes} minutter` : "");
+// Opens in CookBook. Only a recipe that has no link there is shown here.
+const recipeLink = (r, id, props, ...text) => (r.link ? h("a", { ...props, href: r.link, target: "_blank", rel: "noreferrer" }, text)
+  : h("a", { ...props, href: "#opskrift/" + id }, text));
 const field = (name) => (e) => e.currentTarget.elements[name].value.trim();
 
 // -- today -------------------------------------------------------------------
@@ -76,7 +79,7 @@ async function todayPage() {
     h("section", { class: "card sun" }, h("h2", null, "Aftensmad"),
       h("p", { class: "big" }, d ? d.title : "Ikke planlagt"), d && d.minutes && h("p", null, minutes(d)),
       h("div", { class: "row wrap" },
-        d && d.recipe && h("a", { class: "btn", href: "#opskrift/" + d.recipe }, "Se opskriften"),
+        d && d.recipe && recipeLink(d, d.recipe, { class: "btn" }, d.link ? "Åbn i CookBook" : "Se opskriften"),
         h("a", { class: d && d.recipe ? "btn quiet" : "btn", href: "#vaelg/" + t.date }, d ? "Vælg noget andet" : "Vælg en ret"))),
     h("section", { class: "card" }, h("h2", null, "I morgen"),
       h("p", null, t.tomorrow ? t.tomorrow.title + (t.tomorrow.minutes ? ", " + minutes(t.tomorrow) : "") : "Ikke planlagt"),
@@ -90,13 +93,15 @@ const weekPicker = (page, w) => h("div", { class: "row" },
   h("button", { class: "round", "aria-label": "Næste uge", onclick: () => { seen[page] = plusDays(w.monday, 7); load(); } }, icon("next")),
   h("span", { class: "soft" }, `${dateText(w.monday)} til ${dateText(plusDays(w.monday, 6))}`));
 
+const dayLink = (day, d, ...text) => (d && d.recipe ? recipeLink(d, d.recipe, { class: "open" }, text)
+  : h("a", { class: "open", href: "#vaelg/" + day }, text));
+
 function drawWeek(w) {
   const empty = w.days.some((d) => !d.past && !d.dinner);
   draw("mad", "Madplan", null, weekPicker("mad", w),
     h("section", null, w.days.map(({ day, past, dinner: d }) =>
       h("div", { class: "day" + (day === w.today ? " now" : past ? " past" : "") },
-        h("button", { class: "open", onclick: () => go(d && d.recipe ? "opskrift/" + d.recipe : "vaelg/" + day) },
-          h("span", { class: "soft" }, cap(weekday(day))), h("b", null, d ? d.title : "Vælg en ret"),
+        dayLink(day, d, h("span", { class: "soft" }, cap(weekday(day))), h("b", null, d ? d.title : "Vælg en ret"),
           d && d.minutes && h("span", { class: "soft" }, minutes(d))),
         !past && h("div", { class: "row" },
           h("button", { class: "chip", "aria-label": "Foreslå en ret til " + weekday(day), onclick: doing(async () => drawWeek(await api(`day/${day}/swap`, {}))) }, "Foreslå"),
@@ -120,7 +125,7 @@ async function choosePage(day) {
     results.replaceChildren(...found.slice(0, 60).map((r) => h("div", { class: "row" },
       h("button", { class: "open", onclick: save({ recipe: r.id }) }, h("b", null, r.name), h("div", { class: "soft" },
         [minutes(r), r.favorite && "favorit", r.avoid.length && "indeholder " + list(r.avoid)].filter(Boolean).join(", "))),
-      h("a", { class: "round", href: "#opskrift/" + r.id, "aria-label": "Se opskriften på " + r.name }, icon("next")))));
+      recipeLink(r, r.id, { class: "round", "aria-label": "Se opskriften på " + r.name }, icon("next")))));
     results.hidden = !found.length;
   };
   show("");
