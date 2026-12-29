@@ -1,0 +1,7 @@
+# Made up for the tests.
+ingredients:
+  Hvide bønner: {aliases: [bønner], price: {kr: 10, per: dåse, source: test}}
+  Kål: {price: {kr: 20, per: stk, source: test}}
+  Linser: {supplier: bilka, price: {kr: 15, per: pose, source: test}}
+  Majs: {}
+  Græskar: {price: {kr: 30, per: stk, source: test}}

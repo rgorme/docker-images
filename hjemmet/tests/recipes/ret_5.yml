@@ -1,0 +1,10 @@
+name: Prøvekage
+tags: [kage]
+favorite: no
+servings: 4 personer
+cook_time: PT25M
+ingredients:
+  - 1 græskar
+directions:
+  - Kog det hele.
+  - Server.

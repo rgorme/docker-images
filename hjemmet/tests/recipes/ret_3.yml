@@ -1,0 +1,11 @@
+name: Prøvetærte
+tags: [aftensmad]
+favorite: no
+servings: 4 personer
+cook_time: PT40M
+ingredients:
+  - 1 majs
+  - 100 g kål
+directions:
+  - Kog det hele.
+  - Server.

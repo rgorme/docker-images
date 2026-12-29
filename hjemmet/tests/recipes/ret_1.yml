@@ -1,0 +1,11 @@
+name: Prøvesuppe
+tags: [aftensmad]
+favorite: yes
+servings: 4 personer
+cook_time: PT20M
+ingredients:
+  - 1 dåse hvide bønner
+  - 200 g kål
+directions:
+  - Kog det hele.
+  - Server.
