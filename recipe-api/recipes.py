@@ -19,9 +19,10 @@ GLOSSARY = "ingredients.yaml"
 # CookBook's own list, [{"id": 1, "name": "...", "photo": "..."}]: the exports
 # leave the id out, and it is what a link needs.
 COOKBOOK = "cookbook.json"
-# The page in the web app. An iPhone opens the app instead, which reads the
-# parameter; without it the app would import the address as a new recipe.
-LINK = "https://app.cookbookmanager.com/recipe/{id}?deep_link_value=recipe/{id}"
+# The page in the web app, and the same recipe in the app on an iPhone or iPad.
+# Safari there does not hand the web address over to the app.
+LINK = "https://app.cookbookmanager.com/recipe/{id}"
+APP_LINK = "comappcookbook://recipe/{id}"
 
 UNITS = {
     "g", "gram", "gr", "grams", "kg", "mg", "ml", "milliliter", "cl", "dl", "deciliter",
@@ -69,7 +70,8 @@ class Recipe:
     servings: str | None
     source: str | None
     photo: str = ""  # file name
-    link: str | None = None  # opens it in CookBook
+    link: str | None = None  # opens it in CookBook on the web
+    app_link: str | None = None  # and in the app
     ingredients: list[Ingredient] = field(default_factory=list)
     sections: list[tuple[str | None, list[Ingredient]]] = field(default_factory=list)
     directions: list[str] = field(default_factory=list)
@@ -141,7 +143,8 @@ def add_links(recipes: list[Recipe], folder: Path) -> None:
     for r in recipes:
         found = photos.get(r.photo) if r.photo else None
         found = found or names.get(r.name.strip())
-        r.link = LINK.format(id=int(found)) if found else None
+        if found:
+            r.link, r.app_link = LINK.format(id=int(found)), APP_LINK.format(id=int(found))
 
 
 def load_recipe(path: Path) -> Recipe:

@@ -101,9 +101,10 @@ def test_from_plan_to_list(me):
 
 def test_a_recipe_opens_in_the_recipe_manager(me):
     day = me.get("/api/week").json()["days"][6]["day"]
-    link = "https://app.cookbookmanager.com/recipe/{0}?deep_link_value=recipe/{0}"
+    link = "https://app.cookbookmanager.com/recipe/{0}"
     soup, stew, pie = (me.post(f"/api/day/{day}", json={"recipe": i}).json()["days"][6]["dinner"] for i in "123")
     assert soup["link"] == link.format(71)   # by photo, though the name is another
+    assert soup["app_link"] == "comappcookbook://recipe/71"
     assert stew["link"] == link.format(72)   # by name
     assert pie["link"] is None               # two have that name
 

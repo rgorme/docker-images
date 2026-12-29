@@ -116,7 +116,7 @@ def swap_day(h: Home, body, path):
 def all_recipes(h: Home, body, path):
     s = h.settings()
     return {"recipes": [{k: r[k] for k in ("id", "name", "minutes", "tags", "favorite")}
-                        | {"avoid": h.avoided(r, s), "link": r.get("link")} for r in recipes.everything()]}
+                        | {"avoid": h.avoided(r, s)} | recipes.links(r) for r in recipes.everything()]}
 
 
 def recipe(h: Home, body, path):

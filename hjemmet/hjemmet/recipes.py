@@ -71,6 +71,10 @@ def of(dinner: dict | None) -> dict | None:
     return find(dinner["recipe"]) or next((r for r in everything() if r["name"] == dinner["title"]), None)
 
 
+def links(recipe: dict) -> dict:
+    return {k: recipe.get(k) for k in ("link", "app_link")}
+
+
 def with_link(dinner: dict | None) -> dict | None:
     """The dinner with a link that opens the recipe in the recipe manager, when there is one."""
     if not dinner:
@@ -79,4 +83,4 @@ def with_link(dinner: dict | None) -> dict | None:
         found = of(dinner)
     except Unavailable:
         found = None
-    return dinner | {"recipe": found["id"] if found else dinner["recipe"], "link": found and found.get("link")}
+    return dinner | {"recipe": found["id"] if found else dinner["recipe"], **links(found or {})}

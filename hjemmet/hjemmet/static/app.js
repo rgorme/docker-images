@@ -66,7 +66,10 @@ function draw(route, title, sub, ...parts) {
 
 const minutes = (d) => (d.minutes ? `${d.minutes} minutter` : "");
 // Opens in CookBook. Only a recipe that has no link there is shown here.
-const recipeLink = (r, id, props, ...text) => (r.link ? h("a", { ...props, href: r.link, target: "_blank", rel: "noreferrer" }, text)
+// An iPad calls itself a Mac, but a Mac has no touch screen.
+const inApp = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const recipeLink = (r, id, props, ...text) => (r.app_link && inApp ? h("a", { ...props, href: r.app_link }, text)
+  : r.link ? h("a", { ...props, href: r.link, target: "_blank", rel: "noreferrer" }, text)
   : h("a", { ...props, href: "#opskrift/" + id }, text));
 const field = (name) => (e) => e.currentTarget.elements[name].value.trim();
 
