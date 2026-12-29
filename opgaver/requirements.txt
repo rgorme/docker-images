@@ -1,6 +1,6 @@
 cryptography==51.0.1
 httpx==0.29.0
-mcp==2.3.0
+mcp==2.4.1
 psycopg[binary]==3.3.11
 psycopg-pool==3.3.4
 pyjwt==2.15.1
