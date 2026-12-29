@@ -120,13 +120,17 @@ class Home:
                 if not self.avoided(r, s)
                 and (not s["tags"] or set(s["tags"]) & set(r["tags"]))
                 and (not limit or not r["minutes"] or r["minutes"] <= limit)]
-        near = {d["recipe"] for d in self.conn.execute(
-            "SELECT recipe FROM dinner WHERE day BETWEEN %s AND %s AND recipe IS NOT NULL",
-            (day - timedelta(days=REST_DAYS), day + timedelta(days=REST_DAYS)))}
+
+        def ids(dinners):
+            return {r["id"] for d in dinners if (r := recipes.of(d))}
+
+        near = ids(self.conn.execute(
+            "SELECT recipe, title FROM dinner WHERE day BETWEEN %s AND %s AND recipe IS NOT NULL",
+            (day - timedelta(days=REST_DAYS), day + timedelta(days=REST_DAYS))))
         fresh = [r for r in fits if r["id"] not in near]
         if not fresh:  # a small collection: only not the same again within the week
             week = monday_of(day)
-            near = {d["dinner"]["recipe"] for d in self.week(week)["days"] if d["dinner"]}
+            near = ids(d["dinner"] for d in self.week(week)["days"])
             fresh = [r for r in fits if r["id"] not in near]
         if not fresh:
             raise Invalid("Der er ikke flere opskrifter, der passer. Tjek indstillingerne.")
@@ -149,11 +153,10 @@ class Home:
 
     def order(self, monday: date) -> dict:
         """What the week's dinners need, all seven days, so that what is bought stays ticked as days go by."""
-        ids = [d["dinner"]["recipe"] for d in self.week(monday)["days"] if d["dinner"] and d["dinner"]["recipe"]]
-        known = {r["id"] for r in recipes.everything()} if ids else set()
-        lost = [d["dinner"]["title"] for d in self.week(monday)["days"]
-                if d["dinner"] and d["dinner"]["recipe"] and d["dinner"]["recipe"] not in known]
-        ids = [i for i in ids if i in known]
+        planned = [d["dinner"] for d in self.week(monday)["days"] if d["dinner"] and d["dinner"]["recipe"]]
+        found = [recipes.of(d) for d in planned]
+        lost = [d["title"] for d, r in zip(planned, found) if not r]
+        ids = [r["id"] for r in found if r]
         need = recipes.call("shopping_list", recipe_ids=ids) if ids else []
         prices = {p["ingredient"]: p for p in recipes.call(
             "estimate_cost", items=[n["ingredient"] for n in need])["lines"]} if need else {}

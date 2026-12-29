@@ -137,6 +137,13 @@ def test_a_recipe_that_is_gone_is_told(home):
     assert o["lost"] == ["Forsvundet"] and o["items"] == []
 
 
+def test_a_new_export_gives_new_ids(home):
+    home.conn.execute("INSERT INTO dinner VALUES (%s, 'old-id', 'Prøvesuppe', 20)", (DAY[2],))
+    assert set(items(home)) == {"Hvide bønner", "Kål"}
+    home.save_settings({"tags": ["aftensmad"], "weekday_minutes": 30})
+    assert {home.suggest(DAY[3])["id"] for _ in range(30)} == {"2"}
+
+
 def test_without_recipe_api_the_plan_still_shows(home):
     home.set_dinner(DAY[2], recipe="1")
     recipes.forget()

@@ -61,3 +61,11 @@ def forget() -> None:
 
 def find(rid: str) -> dict | None:
     return next((r for r in everything() if r["id"] == rid), None)
+
+
+def of(dinner: dict | None) -> dict | None:
+    """The recipe of a dinner, if it has one. The ids are new after every export
+    from the recipe manager, so without the id the name decides."""
+    if not dinner or not dinner["recipe"]:
+        return None
+    return find(dinner["recipe"]) or next((r for r in everything() if r["name"] == dinner["title"]), None)
